@@ -133,6 +133,7 @@ module.exports = {
                 items: [
                     'advanced/search_path',
                     'advanced/search_path/hydra_searchpath',
+                    'advanced/search_path/vfs_overview',
                 ]
             },
             {
