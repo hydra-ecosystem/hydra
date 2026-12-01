@@ -65,7 +65,9 @@ class ConfigSource(Plugin):
         ...
 
     @abstractmethod
-    def list(self, config_path: str, results_filter: ObjectType | None) -> builtins.list[str]:
+    def list(
+        self, config_path: str, results_filter: ObjectType | None
+    ) -> builtins.list[str]:
         """
         List items under the specified config path
         :param config_path: config path to list items in, examples: "", "foo", "foo/bar"
