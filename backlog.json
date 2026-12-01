@@ -1,6 +1,6 @@
 {
-  "generated_on": "2026-11-30",
-  "generated_at": "2026-11-30T07:13:27Z",
+  "generated_on": "2026-12-01",
+  "generated_at": "2026-12-01T02:38:16Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 56,
@@ -51,7 +51,7 @@
       {
         "status": "community PR",
         "emoji": "🤝",
-        "count": 3
+        "count": 5
       },
       {
         "status": "blocked",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 52
+        "count": 50
       },
       {
         "status": "done",
@@ -156,6 +156,47 @@
         "maintenance"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3619"
+    },
+    {
+      "number": 993,
+      "title": "Create a working directory abstraction",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "community PR",
+      "status_emoji": "🤝",
+      "prs": [
+        {
+          "number": 3630,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3630"
+        }
+      ],
+      "created": "2020-09-20",
+      "updated": "2026-07-27",
+      "labels": [
+        "enhancement",
+        "blocked"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
+    },
+    {
+      "number": 3575,
+      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
+      "category": "Documentation",
+      "category_emoji": "📄",
+      "status": "community PR",
+      "status_emoji": "🤝",
+      "prs": [
+        {
+          "number": 3629,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3629"
+        }
+      ],
+      "created": "2026-10-23",
+      "updated": "2026-10-23",
+      "labels": [
+        "documentation"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
     },
     {
       "number": 468,
@@ -287,22 +328,6 @@
         "question"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/934"
-    },
-    {
-      "number": 993,
-      "title": "Create a working directory abstraction",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2020-09-20",
-      "updated": "2026-07-27",
-      "labels": [
-        "enhancement",
-        "blocked"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
     },
     {
       "number": 1085,
@@ -809,21 +834,6 @@
         "list composition"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3534"
-    },
-    {
-      "number": 3575,
-      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
-      "category": "Documentation",
-      "category_emoji": "📄",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-10-23",
-      "updated": "2026-10-23",
-      "labels": [
-        "documentation"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
     },
     {
       "number": 3576,
@@ -2906,6 +2916,46 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-01T02:38:16Z",
+      "kind": "pr",
+      "issue": 3575,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575",
+      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
+      "detail": "linked #3629"
+    },
+    {
+      "ts": "2026-12-01T02:38:16Z",
+      "kind": "pr",
+      "issue": 993,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/993",
+      "title": "Create a working directory abstraction",
+      "detail": "linked #3630"
+    },
+    {
+      "ts": "2026-12-01T02:38:16Z",
+      "kind": "status",
+      "issue": 3575,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575",
+      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
+      "detail": "not started → community PR",
+      "pr": {
+        "number": 3629,
+        "url": "https://github.com/hydra-ecosystem/hydra/pull/3629"
+      }
+    },
+    {
+      "ts": "2026-12-01T02:38:16Z",
+      "kind": "status",
+      "issue": 993,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/993",
+      "title": "Create a working directory abstraction",
+      "detail": "not started → community PR",
+      "pr": {
+        "number": 3630,
+        "url": "https://github.com/hydra-ecosystem/hydra/pull/3630"
+      }
+    },
+    {
       "ts": "2026-11-26T07:58:49Z",
       "kind": "new",
       "issue": 3627,
@@ -4547,37 +4597,6 @@
       "issue": 3480,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3480",
       "title": "Support OmegaConf escaped literal `???` values in Hydra 1.4"
-    },
-    {
-      "ts": "2026-09-26T18:09:13Z",
-      "kind": "pr",
-      "issue": 3408,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3408",
-      "title": "Pin GitHub Actions to commit SHAs and enable Dependabot github-actions updates",
-      "detail": "unlinked #3468"
-    },
-    {
-      "ts": "2026-09-26T18:09:13Z",
-      "kind": "status",
-      "issue": 3408,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3408",
-      "title": "Pin GitHub Actions to commit SHAs and enable Dependabot github-actions updates",
-      "detail": "community PR → not started"
-    },
-    {
-      "ts": "2026-09-25T22:29:41Z",
-      "kind": "pr",
-      "issue": 3408,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3408",
-      "title": "Pin GitHub Actions to commit SHAs and enable Dependabot github-actions updates",
-      "detail": "linked #3468"
-    },
-    {
-      "ts": "2026-09-25T22:29:41Z",
-      "kind": "closed",
-      "issue": 3456,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3456",
-      "title": "[Bug] Casting sweeps drops tags and shuffle settings"
     }
   ]
 }

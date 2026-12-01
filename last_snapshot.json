@@ -116,7 +116,7 @@
     "753": "2026-09-05",
     "845": "2026-09-29"
   },
-  "generated_at": "2026-11-30T07:13:27Z",
+  "generated_at": "2026-12-01T02:38:16Z",
   "issues": {
     "1085": {
       "category": "Enhancement",
@@ -534,9 +534,11 @@
       "labels": [
         "documentation"
       ],
-      "pr_numbers": [],
+      "pr_numbers": [
+        "3629"
+      ],
       "state": "OPEN",
-      "status": "not started",
+      "status": "community PR",
       "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
       "updated_at": "2026-10-23T06:41:17Z"
     },
@@ -823,9 +825,11 @@
         "blocked",
         "enhancement"
       ],
-      "pr_numbers": [],
+      "pr_numbers": [
+        "3630"
+      ],
       "state": "OPEN",
-      "status": "not started",
+      "status": "community PR",
       "title": "Create a working directory abstraction",
       "updated_at": "2026-07-27T08:10:04Z"
     }
