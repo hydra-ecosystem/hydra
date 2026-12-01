@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-01",
-  "generated_at": "2026-12-01T02:38:16Z",
+  "generated_at": "2026-12-01T07:18:16Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 56,
@@ -102,6 +102,47 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3606"
     },
     {
+      "number": 993,
+      "title": "Create a working directory abstraction",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "community PR",
+      "status_emoji": "🤝",
+      "prs": [
+        {
+          "number": 3630,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3630"
+        }
+      ],
+      "created": "2020-09-20",
+      "updated": "2026-07-27",
+      "labels": [
+        "enhancement",
+        "blocked"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
+    },
+    {
+      "number": 3575,
+      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
+      "category": "Documentation",
+      "category_emoji": "📄",
+      "status": "community PR",
+      "status_emoji": "🤝",
+      "prs": [
+        {
+          "number": 3629,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3629"
+        }
+      ],
+      "created": "2026-10-23",
+      "updated": "2026-10-23",
+      "labels": [
+        "documentation"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
+    },
+    {
       "number": 3593,
       "title": "[Bug] Optuna sweeper: fixed value beats a command-line sweep; GridSampler repeats trials",
       "category": "Bug",
@@ -156,47 +197,6 @@
         "maintenance"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3619"
-    },
-    {
-      "number": 993,
-      "title": "Create a working directory abstraction",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "community PR",
-      "status_emoji": "🤝",
-      "prs": [
-        {
-          "number": 3630,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3630"
-        }
-      ],
-      "created": "2020-09-20",
-      "updated": "2026-07-27",
-      "labels": [
-        "enhancement",
-        "blocked"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
-    },
-    {
-      "number": 3575,
-      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
-      "category": "Documentation",
-      "category_emoji": "📄",
-      "status": "community PR",
-      "status_emoji": "🤝",
-      "prs": [
-        {
-          "number": 3629,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3629"
-        }
-      ],
-      "created": "2026-10-23",
-      "updated": "2026-10-23",
-      "labels": [
-        "documentation"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
     },
     {
       "number": 468,
