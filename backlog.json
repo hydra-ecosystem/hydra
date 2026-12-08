@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-08",
-  "generated_at": "2026-12-08T11:57:22Z",
+  "generated_at": "2026-12-08T17:57:36Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 54,
@@ -2861,6 +2861,24 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3592"
     },
     {
+      "number": 3593,
+      "title": "[Bug] Optuna sweeper: fixed value beats a command-line sweep; GridSampler repeats trials",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [
+        {
+          "number": 3601,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3601"
+        }
+      ],
+      "created": "2026-10-28",
+      "updated": "2026-10-29",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3593"
+    },
+    {
       "number": 3598,
       "title": "Align execution whitelist behavior with Hydra’s trust model",
       "category": "Enhancement",
@@ -2894,24 +2912,6 @@
       "updated": "2026-10-29",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3600"
-    },
-    {
-      "number": 3593,
-      "title": "[Bug] Optuna sweeper: fixed value beats a command-line sweep; GridSampler repeats trials",
-      "category": "Bug",
-      "category_emoji": "🐛",
-      "status": "done",
-      "status_emoji": "✅",
-      "prs": [
-        {
-          "number": 3601,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3601"
-        }
-      ],
-      "created": "2026-10-28",
-      "updated": "2026-10-29",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3593"
     }
   ],
   "updates": [
