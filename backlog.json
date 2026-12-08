@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-08",
-  "generated_at": "2026-12-08T20:30:05Z",
+  "generated_at": "2026-12-08T21:08:20Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 55,
@@ -836,6 +836,19 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3534"
     },
     {
+      "number": 3569,
+      "title": "Node audit configuration",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-10-21",
+      "updated": "2026-12-08",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
+    },
+    {
       "number": 3576,
       "title": "Add per-name {item} substitution to override aliases",
       "category": "Enhancement",
@@ -951,19 +964,6 @@
         "bug"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
-    },
-    {
-      "number": 3569,
-      "title": "Node audit configuration",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-10-21",
-      "updated": "2026-12-08",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
     },
     {
       "number": 385,
