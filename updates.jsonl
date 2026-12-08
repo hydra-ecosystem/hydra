@@ -1071,3 +1071,6 @@
 {"ts": "2026-12-01T02:38:16Z", "kind": "pr", "issue": 3575, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575", "title": "[Documentation] Explain config loading using a virtual filesystem perspective", "detail": "linked #3629"}
 {"ts": "2026-12-08T10:58:18Z", "kind": "closed", "issue": 3600, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3600", "title": "Wifi"}
 {"ts": "2026-12-08T11:57:22Z", "kind": "closed", "issue": 3593, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3593", "title": "[Bug] Optuna sweeper: fixed value beats a command-line sweep; GridSampler repeats trials"}
+{"ts": "2026-12-08T20:30:05Z", "kind": "new", "issue": 3569, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3569", "title": "Node audit configuration"}
+{"ts": "2026-12-08T20:30:05Z", "kind": "status", "issue": 3614, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3614", "title": "Add Hydra Landscape project: hydrust", "detail": "not started → in progress", "pr": {"number": 3633, "url": "https://github.com/hydra-ecosystem/hydra/pull/3633"}}
+{"ts": "2026-12-08T20:30:05Z", "kind": "pr", "issue": 3614, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3614", "title": "Add Hydra Landscape project: hydrust", "detail": "linked #3633"}
