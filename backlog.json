@@ -1,27 +1,27 @@
 {
   "generated_on": "2026-12-08",
-  "generated_at": "2026-12-08T07:09:29Z",
+  "generated_at": "2026-12-08T10:58:18Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 56,
+    "open_total": 55,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 4,
-        "percentage": 7.1
+        "percentage": 7.3
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 46,
-        "percentage": 82.1
+        "count": 45,
+        "percentage": 81.8
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.4
+        "percentage": 5.5
       },
       {
         "category": "Question",
@@ -61,12 +61,12 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 50
+        "count": 49
       },
       {
         "status": "done",
         "emoji": "✅",
-        "count": 115
+        "count": 116
       }
     ]
   },
@@ -910,19 +910,6 @@
         "sweep"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3599"
-    },
-    {
-      "number": 3600,
-      "title": "Wifi",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-10-29",
-      "updated": "2026-10-29",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3600"
     },
     {
       "number": 3614,
@@ -2912,9 +2899,29 @@
       "updated": "2026-10-29",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3598"
+    },
+    {
+      "number": 3600,
+      "title": "Wifi",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [],
+      "created": "2026-10-29",
+      "updated": "2026-10-29",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3600"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-08T10:58:18Z",
+      "kind": "closed",
+      "issue": 3600,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3600",
+      "title": "Wifi"
+    },
     {
       "ts": "2026-12-01T02:38:16Z",
       "kind": "pr",
@@ -4590,13 +4597,6 @@
         "number": 3479,
         "url": "https://github.com/hydra-ecosystem/hydra/pull/3479"
       }
-    },
-    {
-      "ts": "2026-09-26T19:37:24Z",
-      "kind": "new",
-      "issue": 3480,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3480",
-      "title": "Support OmegaConf escaped literal `???` values in Hydra 1.4"
     }
   ]
 }
