@@ -1074,3 +1074,4 @@
 {"ts": "2026-12-08T20:30:05Z", "kind": "new", "issue": 3569, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3569", "title": "Node audit configuration"}
 {"ts": "2026-12-08T20:30:05Z", "kind": "status", "issue": 3614, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3614", "title": "Add Hydra Landscape project: hydrust", "detail": "not started → in progress", "pr": {"number": 3633, "url": "https://github.com/hydra-ecosystem/hydra/pull/3633"}}
 {"ts": "2026-12-08T20:30:05Z", "kind": "pr", "issue": 3614, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3614", "title": "Add Hydra Landscape project: hydrust", "detail": "linked #3633"}
+{"ts": "2026-12-08T21:23:57Z", "kind": "closed", "issue": 3614, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3614", "title": "Add Hydra Landscape project: hydrust"}

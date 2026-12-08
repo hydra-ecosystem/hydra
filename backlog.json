@@ -1,52 +1,52 @@
 {
   "generated_on": "2026-12-08",
-  "generated_at": "2026-12-08T21:08:20Z",
+  "generated_at": "2026-12-08T21:23:57Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 55,
+    "open_total": 54,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.5
+        "percentage": 5.6
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 46,
-        "percentage": 83.6
+        "count": 45,
+        "percentage": 83.3
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.5
+        "percentage": 5.6
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       }
     ],
     "by_status": [
       {
         "status": "in progress",
         "emoji": "🔄",
-        "count": 2
+        "count": 1
       },
       {
         "status": "community PR",
@@ -66,7 +66,7 @@
       {
         "status": "done",
         "emoji": "✅",
-        "count": 116
+        "count": 117
       }
     ]
   },
@@ -100,24 +100,6 @@
         "compose_api"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3606"
-    },
-    {
-      "number": 3614,
-      "title": "Add Hydra Landscape project: hydrust",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "in progress",
-      "status_emoji": "🔄",
-      "prs": [
-        {
-          "number": 3633,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3633"
-        }
-      ],
-      "created": "2026-11-03",
-      "updated": "2026-12-08",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3614"
     },
     {
       "number": 993,
@@ -2917,9 +2899,34 @@
       "updated": "2026-10-29",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3600"
+    },
+    {
+      "number": 3614,
+      "title": "Add Hydra Landscape project: hydrust",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [
+        {
+          "number": 3633,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3633"
+        }
+      ],
+      "created": "2026-11-03",
+      "updated": "2026-12-08",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3614"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-08T21:23:57Z",
+      "kind": "closed",
+      "issue": 3614,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3614",
+      "title": "Add Hydra Landscape project: hydrust"
+    },
     {
       "ts": "2026-12-08T20:30:05Z",
       "kind": "pr",
@@ -4593,14 +4600,6 @@
       "issue": 3408,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3408",
       "title": "Pin GitHub Actions to commit SHAs and enable Dependabot github-actions updates"
-    },
-    {
-      "ts": "2026-09-26T21:43:51Z",
-      "kind": "pr",
-      "issue": 3324,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3324",
-      "title": "Align bundled plugin dependencies with Hydra release lines",
-      "detail": "unlinked #3479"
     }
   ]
 }
