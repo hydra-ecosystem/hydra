@@ -164,15 +164,16 @@ assert config_result["child"] == {"value": 10}
 With `_recursive_=False`, `_convert_="none"`, and no call-site overrides,
 the target receives the original `DictConfig`, `ListConfig`, or `TupleConfig`,
 retaining its identity, lazy interpolations, ancestry, resolver cache and
-inherited flags. The source tree is temporarily read-only throughout
-instantiation, including constructors; Hydra restores its previous state
-afterward. Constructors can explicitly mutate the source with OmegaConf's
-`read_write()` context manager.
+inherited flags. Hydra preserves the source tree's mutability settings.
+Mutations made by the constructor to writable source containers remain visible
+through the original configuration. Explicitly read-only containers remain
+protected; constructors can use OmegaConf's `read_write()` context manager to
+opt in to mutation.
 
 With overrides, configured containers come from the private resolution copy
-without that temporary guard. Explicit OmegaConf arguments retain their identity
-under the same recursion/conversion settings; other conversion modes behave as
-documented.
+with the flags inherited by that copy. Explicit OmegaConf arguments retain their
+identity under the same recursion/conversion settings; other conversion modes
+behave as documented.
 
 To give targets independent OmegaConf arguments with fixed values, or avoid
 serializing unrelated ancestors with a partial factory, use

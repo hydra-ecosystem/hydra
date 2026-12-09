@@ -205,10 +205,10 @@ have been removed:
   no call-site overrides, Config containers are passed through without a final
   copy. See [Instantiate resolution and call-site
   overrides](/docs/upgrades/1.3_to_1.4/instantiate_resolution).
-- During instantiation without call-site overrides, Hydra temporarily makes the
-  source configuration read-only and restores its previous state afterward.
-  Constructors that intentionally mutate it must opt in with OmegaConf's
-  `read_write()` context manager. See
+- During instantiation without call-site overrides, Hydra preserves the source
+  configuration's mutability settings. Constructor mutations to writable source
+  containers remain visible through the original configuration. Set the source
+  read-only explicitly to prevent these writes. See
   [Instantiate resolution and call-site overrides](/docs/upgrades/1.3_to_1.4/instantiate_resolution).
 - Hydra `_partial_` factories cannot be pickled. Construct the object before
   serialization, if its type supports pickling, or recreate the factory in the

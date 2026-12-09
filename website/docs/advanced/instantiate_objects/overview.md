@@ -196,10 +196,15 @@ copy. When overrides are present, Hydra uses a private copy so configured
 interpolations resolve against the call-site values while leaving the input
 unchanged. Runtime state established by an earlier target can still be used
 while resolving a later argument. During copy-free instantiation, Hydra
-temporarily marks the source configuration read-only, including while target
-constructors run, and restores its previous state before returning.
-Constructors can use OmegaConf's `read_write()` context manager to opt in to
-mutation explicitly.
+preserves the source configuration's mutability settings. Constructor mutations
+to writable source containers remain visible through the original configuration.
+Set the config read-only explicitly to prevent these writes, or give each call
+an independent config tree when mutation must remain isolated.
+
+OmegaConf configs are not guaranteed to be thread-safe. Synchronize access to a
+shared tree or prepare separate config trees before starting worker threads.
+When parent context is needed, copy the whole root before selecting the subtree;
+deep-copying a child alone can retain its original parent context.
 
 Hydra `_partial_` factories cannot be pickled. Invoke the
 factory first; whether the constructed object can be pickled is determined by
