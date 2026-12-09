@@ -118,7 +118,7 @@
     "753": "2026-09-05",
     "845": "2026-09-29"
   },
-  "generated_at": "2026-12-08T21:23:57Z",
+  "generated_at": "2026-12-09T05:54:06Z",
   "issues": {
     "1085": {
       "category": "Enhancement",
@@ -651,11 +651,9 @@
       "labels": [
         "maintenance"
       ],
-      "pr_numbers": [
-        "3624"
-      ],
+      "pr_numbers": [],
       "state": "OPEN",
-      "status": "community PR",
+      "status": "not started",
       "title": "Reduce redundant Nox environments and document stale-environment cleanup",
       "updated_at": "2026-11-22T08:53:17Z"
     },
@@ -690,6 +688,16 @@
       "status": "not started",
       "title": "[Bug]lucky",
       "updated_at": "2026-11-26T07:58:08Z"
+    },
+    "3634": {
+      "category": "Enhancement",
+      "created_at": "2026-12-09T05:52:39Z",
+      "labels": [],
+      "pr_numbers": [],
+      "state": "OPEN",
+      "status": "not started",
+      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "updated_at": "2026-12-09T05:52:39Z"
     },
     "468": {
       "category": "Enhancement",

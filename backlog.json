@@ -1,45 +1,45 @@
 {
-  "generated_on": "2026-12-08",
-  "generated_at": "2026-12-08T21:23:57Z",
+  "generated_on": "2026-12-09",
+  "generated_at": "2026-12-09T05:54:06Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 54,
+    "open_total": 55,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.6
+        "percentage": 5.5
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 45,
-        "percentage": 83.3
+        "count": 46,
+        "percentage": 83.6
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.6
+        "percentage": 5.5
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       }
     ],
     "by_status": [
@@ -51,7 +51,7 @@
       {
         "status": "community PR",
         "emoji": "🤝",
-        "count": 4
+        "count": 3
       },
       {
         "status": "blocked",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 49
+        "count": 51
       },
       {
         "status": "done",
@@ -159,26 +159,6 @@
       "updated": "2026-10-29",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3594"
-    },
-    {
-      "number": 3619,
-      "title": "Reduce redundant Nox environments and document stale-environment cleanup",
-      "category": "Refactor",
-      "category_emoji": "🔧",
-      "status": "community PR",
-      "status_emoji": "🤝",
-      "prs": [
-        {
-          "number": 3624,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3624"
-        }
-      ],
-      "created": "2026-11-06",
-      "updated": "2026-11-22",
-      "labels": [
-        "maintenance"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3619"
     },
     {
       "number": 468,
@@ -946,6 +926,34 @@
         "bug"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
+    },
+    {
+      "number": 3619,
+      "title": "Reduce redundant Nox environments and document stale-environment cleanup",
+      "category": "Refactor",
+      "category_emoji": "🔧",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-11-06",
+      "updated": "2026-11-22",
+      "labels": [
+        "maintenance"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3619"
+    },
+    {
+      "number": 3634,
+      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-09",
+      "updated": "2026-12-09",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
     },
     {
       "number": 385,
@@ -2921,6 +2929,29 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-09T05:54:06Z",
+      "kind": "pr",
+      "issue": 3619,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3619",
+      "title": "Reduce redundant Nox environments and document stale-environment cleanup",
+      "detail": "unlinked #3624"
+    },
+    {
+      "ts": "2026-12-09T05:54:06Z",
+      "kind": "status",
+      "issue": 3619,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3619",
+      "title": "Reduce redundant Nox environments and document stale-environment cleanup",
+      "detail": "community PR → not started"
+    },
+    {
+      "ts": "2026-12-09T05:54:06Z",
+      "kind": "new",
+      "issue": 3634,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3634",
+      "title": "Keep the merged-context instantiate fix without automatic config freezing"
+    },
+    {
       "ts": "2026-12-08T21:23:57Z",
       "kind": "closed",
       "issue": 3614,
@@ -4573,33 +4604,6 @@
       "issue": 2824,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2824",
       "title": "Option to raise exception upon first failure in multirun"
-    },
-    {
-      "ts": "2026-09-27T08:14:22Z",
-      "kind": "pr",
-      "issue": 2824,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2824",
-      "title": "Option to raise exception upon first failure in multirun",
-      "detail": "linked #3482"
-    },
-    {
-      "ts": "2026-09-27T08:14:22Z",
-      "kind": "status",
-      "issue": 2824,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2824",
-      "title": "Option to raise exception upon first failure in multirun",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3482,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3482"
-      }
-    },
-    {
-      "ts": "2026-09-27T05:59:24Z",
-      "kind": "closed",
-      "issue": 3408,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3408",
-      "title": "Pin GitHub Actions to commit SHAs and enable Dependabot github-actions updates"
     }
   ]
 }
