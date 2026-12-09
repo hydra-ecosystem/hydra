@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T15:49:45Z",
+  "generated_at": "2026-12-09T15:53:01Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 52,
@@ -249,6 +249,22 @@
         "question"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/934"
+    },
+    {
+      "number": 993,
+      "title": "Create a working directory abstraction",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2020-09-20",
+      "updated": "2026-07-27",
+      "labels": [
+        "enhancement",
+        "blocked"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
     },
     {
       "number": 1085,
@@ -887,22 +903,6 @@
       "updated": "2026-11-21",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
-    },
-    {
-      "number": 993,
-      "title": "Create a working directory abstraction",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2020-09-20",
-      "updated": "2026-07-27",
-      "labels": [
-        "enhancement",
-        "blocked"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
     },
     {
       "number": 385,
