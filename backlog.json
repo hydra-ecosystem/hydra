@@ -1,52 +1,52 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T07:51:38Z",
+  "generated_at": "2026-12-09T07:53:50Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 55,
+    "open_total": 53,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
-        "count": 3,
-        "percentage": 5.5
+        "count": 2,
+        "percentage": 3.8
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 46,
-        "percentage": 83.6
+        "count": 45,
+        "percentage": 84.9
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.5
+        "percentage": 5.7
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       }
     ],
     "by_status": [
       {
         "status": "in progress",
         "emoji": "🔄",
-        "count": 3
+        "count": 1
       },
       {
         "status": "community PR",
@@ -66,7 +66,7 @@
       {
         "status": "done",
         "emoji": "✅",
-        "count": 117
+        "count": 119
       }
     ]
   },
@@ -100,42 +100,6 @@
         "compose_api"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3606"
-    },
-    {
-      "number": 3625,
-      "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
-      "category": "Bug",
-      "category_emoji": "🐛",
-      "status": "in progress",
-      "status_emoji": "🔄",
-      "prs": [
-        {
-          "number": 3635,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
-        }
-      ],
-      "created": "2026-11-22",
-      "updated": "2026-12-09",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3625"
-    },
-    {
-      "number": 3634,
-      "title": "Keep the merged-context instantiate fix without automatic config freezing",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "in progress",
-      "status_emoji": "🔄",
-      "prs": [
-        {
-          "number": 3635,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
-        }
-      ],
-      "created": "2026-12-09",
-      "updated": "2026-12-09",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
     },
     {
       "number": 993,
@@ -2935,9 +2899,59 @@
       "updated": "2026-12-08",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3614"
+    },
+    {
+      "number": 3625,
+      "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [
+        {
+          "number": 3635,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
+        }
+      ],
+      "created": "2026-11-22",
+      "updated": "2026-12-09",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3625"
+    },
+    {
+      "number": 3634,
+      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [
+        {
+          "number": 3635,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
+        }
+      ],
+      "created": "2026-12-09",
+      "updated": "2026-12-09",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-09T07:53:50Z",
+      "kind": "closed",
+      "issue": 3634,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3634",
+      "title": "Keep the merged-context instantiate fix without automatic config freezing"
+    },
+    {
+      "ts": "2026-12-09T07:53:50Z",
+      "kind": "closed",
+      "issue": 3625,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3625",
+      "title": "[Bug] Concurrent instantiate() leaves the source config read-only"
+    },
     {
       "ts": "2026-12-09T06:29:52Z",
       "kind": "pr",
@@ -4600,26 +4614,6 @@
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
       "title": "follow up with shell testing for #1842",
       "detail": "in progress → not started"
-    },
-    {
-      "ts": "2026-09-27T23:24:18Z",
-      "kind": "pr",
-      "issue": 1885,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
-      "title": "follow up with shell testing for #1842",
-      "detail": "linked #3484"
-    },
-    {
-      "ts": "2026-09-27T23:24:18Z",
-      "kind": "status",
-      "issue": 1885,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
-      "title": "follow up with shell testing for #1842",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3484,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3484"
-      }
     }
   ]
 }
