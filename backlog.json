@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T05:54:06Z",
+  "generated_at": "2026-12-09T06:29:52Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 55,
@@ -46,7 +46,7 @@
       {
         "status": "in progress",
         "emoji": "🔄",
-        "count": 1
+        "count": 3
       },
       {
         "status": "community PR",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 51
+        "count": 49
       },
       {
         "status": "done",
@@ -100,6 +100,42 @@
         "compose_api"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3606"
+    },
+    {
+      "number": 3625,
+      "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "in progress",
+      "status_emoji": "🔄",
+      "prs": [
+        {
+          "number": 3635,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
+        }
+      ],
+      "created": "2026-11-22",
+      "updated": "2026-12-09",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3625"
+    },
+    {
+      "number": 3634,
+      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "in progress",
+      "status_emoji": "🔄",
+      "prs": [
+        {
+          "number": 3635,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
+        }
+      ],
+      "created": "2026-12-09",
+      "updated": "2026-12-09",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
     },
     {
       "number": 993,
@@ -887,47 +923,6 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3599"
     },
     {
-      "number": 3622,
-      "title": "Revisit missing source filenames in launcher tracebacks",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-11-21",
-      "updated": "2026-11-21",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
-    },
-    {
-      "number": 3625,
-      "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
-      "category": "Bug",
-      "category_emoji": "🐛",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-11-22",
-      "updated": "2026-11-22",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3625"
-    },
-    {
-      "number": 3627,
-      "title": "[Bug]lucky",
-      "category": "Bug",
-      "category_emoji": "🐛",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-11-26",
-      "updated": "2026-11-26",
-      "labels": [
-        "bug"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
-    },
-    {
       "number": 3619,
       "title": "Reduce redundant Nox environments and document stale-environment cleanup",
       "category": "Refactor",
@@ -943,17 +938,32 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3619"
     },
     {
-      "number": 3634,
-      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "number": 3622,
+      "title": "Revisit missing source filenames in launcher tracebacks",
       "category": "Enhancement",
       "category_emoji": "✨",
       "status": "not started",
       "status_emoji": "⬜",
       "prs": [],
-      "created": "2026-12-09",
-      "updated": "2026-12-09",
+      "created": "2026-11-21",
+      "updated": "2026-11-21",
       "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
+    },
+    {
+      "number": 3627,
+      "title": "[Bug]lucky",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-11-26",
+      "updated": "2026-11-26",
+      "labels": [
+        "bug"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
     },
     {
       "number": 385,
@@ -2929,6 +2939,46 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-09T06:29:52Z",
+      "kind": "pr",
+      "issue": 3634,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3634",
+      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "detail": "linked #3635"
+    },
+    {
+      "ts": "2026-12-09T06:29:52Z",
+      "kind": "pr",
+      "issue": 3625,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3625",
+      "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
+      "detail": "linked #3635"
+    },
+    {
+      "ts": "2026-12-09T06:29:52Z",
+      "kind": "status",
+      "issue": 3634,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3634",
+      "title": "Keep the merged-context instantiate fix without automatic config freezing",
+      "detail": "not started → in progress",
+      "pr": {
+        "number": 3635,
+        "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
+      }
+    },
+    {
+      "ts": "2026-12-09T06:29:52Z",
+      "kind": "status",
+      "issue": 3625,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3625",
+      "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
+      "detail": "not started → in progress",
+      "pr": {
+        "number": 3635,
+        "url": "https://github.com/hydra-ecosystem/hydra/pull/3635"
+      }
+    },
+    {
       "ts": "2026-12-09T05:54:06Z",
       "kind": "pr",
       "issue": 3619,
@@ -4570,40 +4620,6 @@
         "number": 3484,
         "url": "https://github.com/hydra-ecosystem/hydra/pull/3484"
       }
-    },
-    {
-      "ts": "2026-09-27T22:16:59Z",
-      "kind": "closed",
-      "issue": 2758,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2758",
-      "title": "[Feature Request] How to specify orders in `hydra.searchpath`?"
-    },
-    {
-      "ts": "2026-09-27T20:22:59Z",
-      "kind": "pr",
-      "issue": 2758,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2758",
-      "title": "[Feature Request] How to specify orders in `hydra.searchpath`?",
-      "detail": "linked #3483"
-    },
-    {
-      "ts": "2026-09-27T20:22:59Z",
-      "kind": "status",
-      "issue": 2758,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2758",
-      "title": "[Feature Request] How to specify orders in `hydra.searchpath`?",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3483,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3483"
-      }
-    },
-    {
-      "ts": "2026-09-27T19:21:16Z",
-      "kind": "closed",
-      "issue": 2824,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/2824",
-      "title": "Option to raise exception upon first failure in multirun"
     }
   ]
 }
