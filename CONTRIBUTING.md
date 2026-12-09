@@ -52,6 +52,19 @@ For Hydra core changes, place the fragment in `news/`, for example
 `news/` directory, for example
 `plugins/hydra_optuna_sweeper/news/1234.feature`.
 
+Final-release notes describe the net upgrade from the previous stable release
+line. Keep those fragments focused on the behavior users will get, rather than
+the intermediate changes made during development or release candidates.
+
+For Hydra core, fixes for regressions introduced during a release-candidate
+line belong in `news/rc/<version>/`, where `<version>` is the next candidate
+that will ship the fix. For example, a regression in `1.4.0rc3` fixed for
+`1.4.0rc4` belongs in `news/rc/1.4.0rc4/1234.bugfix`. Do not duplicate that
+correction in the final-release notes. Keep the main fragments accurate about
+the net change from the previous stable line. See the
+[release-candidate news convention](website/docs/development/release.md#release-candidate-corrections)
+for collection and rendering details.
+
 Pull requests can span multiple categories by creating multiple fragments. For
 example, if a pull request adds a feature and deprecates an old feature at the
 same time, create both `news/1234.feature` and `news/1234.api_change`.
