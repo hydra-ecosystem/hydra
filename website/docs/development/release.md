@@ -296,18 +296,33 @@ trigger publishing.
 
 ### Release-candidate corrections
 
-Corrections to regressions introduced in a release candidate belong in that
-candidate's news collection, rather than the final release's `news/` collection.
-For Hydra 1.4.0rc2, keep these fragments under `news/rc/1.4.0rc2/` and render
-the candidate notes with:
+Final-release notes describe the net upgrade from the previous stable release
+line. For example, the final 1.4 notes describe the change from 1.3 to 1.4.
+Keep the main `news/` fragments accurate about that net behavior; do not list
+intermediate changes that were introduced and reverted during the RC line.
+
+RC notes describe changes since the previous candidate. Fixes for regressions
+introduced during the RC line belong only in the collection for the next
+candidate that will ship the fix, not the candidate that introduced the
+regression. For example, a regression introduced in `1.4.0rc3` and fixed for
+`1.4.0rc4` gets a fragment under `news/rc/1.4.0rc4/`. Do not duplicate that
+correction under `news/`. If the fix also changes the net behavior from the
+previous stable line, update the relevant main fragment to describe the final
+behavior.
+
+Use the same fragment filename and wording conventions as the main collection.
+Each RC collection has its own `towncrier.toml`; when starting a new collection,
+copy an existing RC configuration and update its `directory` to the new
+collection path. Render the candidate notes with its matching configuration:
 
 ```shell
-towncrier build --dir . --draft --version 1.4.0rc2 \
-  --config news/rc/1.4.0rc2/towncrier.toml
+towncrier build --dir . --draft --version 1.4.0rc4 \
+  --config news/rc/1.4.0rc4/towncrier.toml
 ```
 
-Include that output in the rc2 release notes. The normal Towncrier configuration
-ignores `news/rc/`, so these corrections are excluded from the final 1.4.0 notes.
+Include that output in the matching RC release notes. The normal Towncrier
+configuration ignores `news/rc/`, so these corrections are excluded from the
+final-release notes.
 
 ### Publish workflow summary
 
