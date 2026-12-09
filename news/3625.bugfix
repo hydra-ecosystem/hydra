@@ -1,0 +1,1 @@
+Avoid leaving source configs read-only after overlapping instantiation calls.

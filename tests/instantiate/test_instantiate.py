@@ -186,10 +186,6 @@ class NestedConfigMutationProbe:
             payload.child.value = 20
 
 
-def make_config_mutation_partial(payload: DictConfig) -> partial:
-    return partial(ConfigMutationProbe, payload)
-
-
 @fixture(
     params=[
         _instantiate2.instantiate,
@@ -1129,43 +1125,75 @@ def test_non_recursive_config_argument_is_passed_directly_without_resolving(
     assert str(cfg) == original_config
 
 
-def test_no_override_config_is_readonly_during_instantiation_and_restored(
-    instantiate_func: Any,
+@mark.parametrize("readonly", [None, True])
+@mark.parametrize("partial_factory", [False, True])
+def test_instantiate_preserves_source_mutability(
+    instantiate_func: Any, readonly: bool | None, partial_factory: bool
 ) -> None:
     cfg = OmegaConf.create(
         {
             "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
+            "_partial_": partial_factory,
             "_recursive_": False,
             "payload": {"value": 10},
         }
     )
-    OmegaConf.set_readonly(cfg.payload, False)
-    original_readonly = cfg._get_node_flag("readonly")
+    OmegaConf.set_readonly(cfg, readonly)
+    result = instantiate_func(cfg)
+    if partial_factory:
+        result = result()
+
+    assert result.payload is cfg.payload
+    assert result.readonly is readonly
+    assert result.mutation_blocked is bool(readonly)
+    assert cfg.payload.value == (10 if readonly else 20)
+    assert cfg._get_node_flag("readonly") is readonly
+    assert cfg.payload._get_node_flag("readonly") is None
+
+
+def test_top_level_sequence_preserves_source_mutability(instantiate_func: Any) -> None:
+    cfg = OmegaConf.create(
+        [
+            {
+                "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
+                "_recursive_": False,
+                "payload": {"value": 10},
+            }
+        ]
+    )
+    OmegaConf.set_readonly(cfg[0].payload, False)
 
     result = instantiate_func(cfg)
 
-    assert result.readonly
-    assert result.mutation_blocked
-    assert result.payload.value == 10
-    assert cfg.payload.value == 10
-    assert cfg._get_node_flag("readonly") is original_readonly
-    assert cfg.payload._get_node_flag("readonly") is False
-    assert not OmegaConf.is_readonly(cfg.payload)
+    assert result[0].payload is cfg[0].payload
+    assert not result[0].mutation_blocked
+    assert cfg[0].payload.value == 20
+    assert cfg._get_node_flag("readonly") is None
+    assert cfg[0].payload._get_node_flag("readonly") is False
 
 
-def test_union_argument_is_readonly_during_instantiation(instantiate_func: Any) -> None:
-    @dataclass
-    class Config:
-        _target_: str = f"{__name__}.ConfigMutationProbe"
-        _recursive_: bool = False
-        payload: TreeConf | int = field(default_factory=lambda: TreeConf(value=10))
+@mark.parametrize("partial_factory", [False, True])
+def test_constructor_failure_preserves_source_mutations(
+    instantiate_func: Any, partial_factory: bool
+) -> None:
+    cfg = OmegaConf.create(
+        {
+            "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
+            "_partial_": partial_factory,
+            "_recursive_": False,
+            "payload": {"value": 10},
+            "fail": True,
+        }
+    )
+    with raises(RuntimeError, match="expected failure"):
+        if partial_factory:
+            instantiate_func(cfg)()
+        else:
+            instantiate_func(cfg)
 
-    cfg = OmegaConf.structured(Config)
-    OmegaConf.set_readonly(cfg.payload, False)
-    result = instantiate_func(cfg)
-    assert result.mutation_blocked
-    assert cfg.payload.value == 10
-    assert not OmegaConf.is_readonly(cfg.payload)
+    assert cfg.payload.value == 20
+    assert cfg._get_node_flag("readonly") is None
+    assert cfg.payload._get_node_flag("readonly") is None
 
 
 def test_no_override_config_read_write_unlocks_nested_nodes(
@@ -1185,50 +1213,6 @@ def test_no_override_config_read_write_unlocks_nested_nodes(
     assert cfg.payload.child.value == 20
     assert not OmegaConf.is_readonly(cfg.payload)
     assert not OmegaConf.is_readonly(cfg.payload.child)
-
-
-def test_no_override_partial_config_is_readonly_when_invoked(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-            "_partial_": True,
-            "_recursive_": False,
-            "payload": {"value": 10},
-        }
-    )
-    OmegaConf.set_readonly(cfg.payload, False)
-
-    factory = instantiate_func(cfg)
-
-    assert not OmegaConf.is_readonly(cfg.payload)
-    result = factory()
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.payload.value == 10
-    assert cfg.payload._get_node_flag("readonly") is False
-
-
-def test_partial_runtime_override_of_source_config_is_readonly(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-            "_partial_": True,
-            "_recursive_": False,
-            "payload": {"value": 10},
-        }
-    )
-
-    factory = instantiate_func(cfg)
-    result = factory(payload=cfg.payload)
-
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.payload.value == 10
-    assert not OmegaConf.is_readonly(cfg.payload)
 
 
 def test_partial_runtime_override_of_independent_config_remains_writable(
@@ -1253,147 +1237,6 @@ def test_partial_runtime_override_of_independent_config_remains_writable(
     assert cfg.payload.value == 10
 
 
-def test_partial_callable_closure_source_config_is_readonly(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "shared": {"value": 10},
-            "factory": {"_target_": None, "_partial_": True},
-        },
-        flags={"allow_objects": True},
-    )
-
-    def target() -> ConfigMutationProbe:
-        return ConfigMutationProbe(cfg.shared)
-
-    cfg.factory._target_ = target
-    factory = instantiate_func(
-        cfg.factory, _execution_whitelist_=UNSAFE_DISABLE_EXECUTION_CHECKS
-    )
-    result = factory()
-
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.shared.value == 10
-    assert not OmegaConf.is_readonly(cfg.shared)
-
-
-@mark.parametrize("copier", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
-def test_copied_partial_callable_closure_source_config_is_readonly(
-    instantiate_func: Any, copier: Callable[[Any], Any]
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "shared": {"value": 10},
-            "factory": {"_target_": None, "_partial_": True},
-        },
-        flags={"allow_objects": True},
-    )
-
-    def target() -> ConfigMutationProbe:
-        return ConfigMutationProbe(cfg.shared)
-
-    cfg.factory._target_ = target
-    factory = instantiate_func(
-        cfg.factory, _execution_whitelist_=UNSAFE_DISABLE_EXECUTION_CHECKS
-    )
-    copied_factory = copier(factory)
-    result = copied_factory()
-
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.shared.value == 10
-    assert not OmegaConf.is_readonly(cfg.shared)
-
-
-def test_partial_context_ancestor_remains_guarded_after_merged_entry_expires(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "shared": {"value": 10},
-            "factory": {
-                "base": "???",
-                "node": {"_target_": None, "_partial_": True},
-            },
-        },
-        flags={"allow_objects": True},
-    )
-
-    def target() -> ConfigMutationProbe:
-        return ConfigMutationProbe(cfg.shared)
-
-    cfg.factory.node._target_ = target
-    merged = OmegaConf.merge(cfg.factory, {"base": 20})
-    source_ref = weakref.ref(merged.node)
-    factory = instantiate_func(
-        merged.node, _execution_whitelist_=UNSAFE_DISABLE_EXECUTION_CHECKS
-    )
-
-    del merged
-    gc.collect()
-    assert source_ref() is None
-    result = factory()
-
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.shared.value == 10
-    assert not OmegaConf.is_readonly(cfg.shared)
-
-
-def test_no_override_nested_partial_config_is_readonly_when_invoked(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "_target_": "tests.instantiate.ArgsClass",
-            "factory": {
-                "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-                "_partial_": True,
-                "_recursive_": False,
-                "payload": {"value": 10},
-            },
-        }
-    )
-
-    result = instantiate_func(cfg)
-    probe = result.kwargs["factory"]()
-
-    assert probe.readonly
-    assert probe.mutation_blocked
-    assert cfg.factory.payload.value == 10
-    assert not OmegaConf.is_readonly(cfg.factory.payload)
-
-
-def test_partial_target_bound_config_is_readonly_when_invoked(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "shared": {"value": 10},
-            "factory": {"_target_": None, "_partial_": True},
-        },
-        flags={"allow_objects": True},
-    )
-    cfg.factory._target_ = partial(ConfigMutationProbe, cfg.shared)
-
-    factory = instantiate_func(
-        cfg.factory,
-        _execution_whitelist_="tests.instantiate.test_instantiate.ConfigMutationProbe",
-    )
-    assert factory.func is ConfigMutationProbe
-    assert factory.args == (cfg.shared,)
-    assert not OmegaConf.is_readonly(cfg.shared)
-
-    result = factory()
-
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.shared.value == 10
-    assert not OmegaConf.is_readonly(cfg.shared)
-
-
 def test_no_override_partial_config_read_write_unlocks_nested_nodes(
     instantiate_func: Any,
 ) -> None:
@@ -1413,100 +1256,6 @@ def test_no_override_partial_config_read_write_unlocks_nested_nodes(
     assert cfg.payload.child.value == 20
     assert not OmegaConf.is_readonly(cfg.payload)
     assert not OmegaConf.is_readonly(cfg.payload.child)
-
-
-def test_no_override_partial_config_readonly_is_restored_after_failure(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-            "_partial_": True,
-            "_recursive_": False,
-            "payload": {"value": 10},
-            "fail": True,
-        }
-    )
-
-    factory = instantiate_func(cfg)
-    with raises(RuntimeError, match="expected failure"):
-        factory()
-
-    assert cfg.payload.value == 10
-    assert not OmegaConf.is_readonly(cfg.payload)
-
-
-def test_returned_partial_preserves_readonly_guard_when_checks_are_disabled(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "_target_": "tests.instantiate.test_instantiate.make_config_mutation_partial",
-            "_recursive_": False,
-            "payload": {"value": 10},
-        }
-    )
-
-    factory = instantiate_func(
-        cfg, _execution_whitelist_=UNSAFE_DISABLE_EXECUTION_CHECKS
-    )
-    result = factory()
-
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.payload.value == 10
-    assert not OmegaConf.is_readonly(cfg.payload)
-
-
-def test_no_override_interpolated_config_is_readonly_during_instantiation(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "shared": {"value": 10},
-            "node": {
-                "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-                "_recursive_": False,
-                "payload": "${..shared}",
-            },
-        }
-    )
-    OmegaConf.set_readonly(cfg.shared, False)
-
-    result = instantiate_func(cfg.node)
-
-    assert result.payload is cfg.shared
-    assert result.readonly
-    assert result.mutation_blocked
-    assert cfg.shared.value == 10
-    assert not OmegaConf.is_readonly(cfg.shared)
-
-
-def test_no_override_context_only_interpolated_config_is_readonly(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "factory": {
-                "shared": {"value": "???"},
-                "node": {
-                    "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-                    "_recursive_": False,
-                    "payload": "${..shared}",
-                },
-            }
-        }
-    )
-    merged = OmegaConf.merge(cfg.factory, {"shared": {"value": 10}})
-    OmegaConf.set_readonly(merged.shared, False)
-
-    result = instantiate_func(merged.node)
-
-    assert result.payload is merged.shared
-    assert result.readonly
-    assert result.mutation_blocked
-    assert merged.shared.value == 10
-    assert not OmegaConf.is_readonly(merged.shared)
 
 
 def test_native_config_remains_writable_during_instantiation(
@@ -1581,51 +1330,6 @@ def test_private_partial_config_copy_remains_writable_when_invoked(
     assert not result.mutation_blocked
     assert result.payload.value == 20
     assert cfg.payload.value == 10
-
-
-def test_top_level_sequence_is_readonly_during_instantiation_and_restored(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        [
-            {
-                "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-                "_recursive_": False,
-                "payload": {"value": 10},
-            }
-        ]
-    )
-    OmegaConf.set_readonly(cfg[0].payload, False)
-    original_readonly = cfg._get_node_flag("readonly")
-
-    result = instantiate_func(cfg)
-
-    assert result[0].readonly
-    assert result[0].mutation_blocked
-    assert cfg[0].payload.value == 10
-    assert cfg._get_node_flag("readonly") is original_readonly
-    assert cfg[0].payload._get_node_flag("readonly") is False
-
-
-def test_no_override_config_readonly_is_restored_after_failure(
-    instantiate_func: Any,
-) -> None:
-    cfg = OmegaConf.create(
-        {
-            "_target_": "tests.instantiate.test_instantiate.ConfigMutationProbe",
-            "_recursive_": False,
-            "payload": {"value": 10},
-            "fail": True,
-        }
-    )
-    original_readonly = cfg._get_node_flag("readonly")
-
-    with raises(RuntimeError, match="expected failure"):
-        instantiate_func(cfg)
-
-    assert cfg.payload.value == 10
-    assert cfg._get_node_flag("readonly") is original_readonly
-    assert not OmegaConf.is_readonly(cfg.payload)
 
 
 def test_non_recursive_config_argument_uses_source_resolver_cache(
@@ -2691,7 +2395,7 @@ def test_invalid_exception_notes_do_not_replace_target_error() -> None:
 
     with raises(ValueError, match="original failure") as exc_info:
         _instantiate2._call_target(
-            fail, False, (), {}, "nested", UNSAFE_DISABLE_EXECUTION_CHECKS, None
+            fail, False, (), {}, "nested", UNSAFE_DISABLE_EXECUTION_CHECKS
         )
     assert exc_info.value is error
 
@@ -2712,7 +2416,7 @@ def test_interrupting_exception_notes_do_not_replace_target_error() -> None:
     caught = None
     try:
         _instantiate2._call_target(
-            fail, False, (), {}, "nested", UNSAFE_DISABLE_EXECUTION_CHECKS, None
+            fail, False, (), {}, "nested", UNSAFE_DISABLE_EXECUTION_CHECKS
         )
     except BaseException as exc:
         caught = exc

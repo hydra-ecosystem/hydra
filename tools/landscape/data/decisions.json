@@ -2452,5 +2452,27 @@
     "note": "Included as Powered by Hydra. Isaac Lab has project-owned task and agent configuration code and user-facing Hydra documentation. At revision 8c9b995cb95c74ec81498ae948ce4c1d4e20ae00, the root manifest directly declares hydra-core and uv.lock resolves 1.4.0.dev10. Its custom replacement-only preset and override layer supports meaningful subsystem usage without establishing exemplary Hydra configuration design. Runtime compatibility with the current Hydra release has not been independently tested.",
     "proposal_accepted_as_is": true,
     "repo": "isaac-sim/IsaacLab"
+  },
+  {
+    "decided_at": "2026-12-09",
+    "decision": "include",
+    "feature_candidate": false,
+    "group": "powered_by_hydra",
+    "listing": {
+      "description": "Rust-based language server and CLI checker for Hydra instantiation configs, with a VS Code extension providing target navigation, hover and signature help, and parameter diagnostics.",
+      "kind": "hydra_developer_tool",
+      "name": "Hydrust",
+      "relationships": [
+        "integrates"
+      ],
+      "tags": [
+        "editor_tooling",
+        "software_engineering"
+      ],
+      "type": "Hydra developer tool",
+      "url": "https://github.com/m-lyon/hydra-lsp"
+    },
+    "note": "Approved by Omry in #3614 as an ordinary Hydra developer-tool listing. The language server and CLI statically connect _target_ configurations to Python definitions and signatures; the VS Code client is at https://github.com/m-lyon/hydrust-vscode. Reviewed server b4903812e63e753d34f104f6d9224dcd969f0b16 and client bb347e69649950a8684f3fcc8eb6a1bd86dc06c8, and exercised published hydrust 0.8.0. Extension tests, lint, types, bundle and client/server contract checks passed. Active maintenance and useful instantiation support justify inclusion despite limited adoption. Not an exemplary integration or feature candidate: interpolated targets can produce false diagnostics, composition and search-path support remain incomplete, and supported Hydra versions are not yet established.",
+    "repo": "m-lyon/hydra-lsp"
   }
 ]

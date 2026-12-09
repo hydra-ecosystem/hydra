@@ -722,6 +722,24 @@
       "reviewedAt": "2026-08-02"
     },
     {
+      "repository": "m-lyon/hydra-lsp",
+      "name": "Hydrust",
+      "url": "https://github.com/m-lyon/hydra-lsp",
+      "description": "Rust-based language server and CLI checker for Hydra instantiation configs, with a VS Code extension providing target navigation, hover and signature help, and parameter diagnostics.",
+      "kind": "hydra_developer_tool",
+      "type": "Hydra developer tool",
+      "tags": [
+        "editor_tooling",
+        "software_engineering"
+      ],
+      "relationships": [
+        "integrates"
+      ],
+      "group": "powered_by_hydra",
+      "featureCandidate": false,
+      "reviewedAt": "2026-12-09"
+    },
+    {
       "repository": "HazyResearch/hyena-dna",
       "name": "HyenaDNA",
       "url": "https://github.com/HazyResearch/hyena-dna",
