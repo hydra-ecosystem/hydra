@@ -121,7 +121,7 @@
     "753": "2026-09-05",
     "845": "2026-09-29"
   },
-  "generated_at": "2026-12-09T15:35:45Z",
+  "generated_at": "2026-12-09T15:49:45Z",
   "issues": {
     "1085": {
       "category": "Enhancement",
@@ -782,11 +782,9 @@
         "blocked",
         "enhancement"
       ],
-      "pr_numbers": [
-        "3630"
-      ],
+      "pr_numbers": [],
       "state": "OPEN",
-      "status": "community PR",
+      "status": "not started",
       "title": "Create a working directory abstraction",
       "updated_at": "2026-07-27T08:10:04Z"
     }
