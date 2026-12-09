@@ -1089,3 +1089,4 @@
 {"ts": "2026-12-09T15:12:24Z", "kind": "pr", "issue": 3575, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575", "title": "[Documentation] Explain config sources and the config search path", "detail": "unlinked #3629"}
 {"ts": "2026-12-09T15:49:45Z", "kind": "status", "issue": 993, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/993", "title": "Create a working directory abstraction", "detail": "community PR → not started"}
 {"ts": "2026-12-09T15:49:45Z", "kind": "pr", "issue": 993, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/993", "title": "Create a working directory abstraction", "detail": "unlinked #3630"}
+{"ts": "2026-12-09T17:05:37Z", "kind": "closed", "issue": 3569, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3569", "title": "Node audit configuration"}

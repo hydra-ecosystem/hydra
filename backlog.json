@@ -1,45 +1,45 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T16:40:07Z",
+  "generated_at": "2026-12-09T17:05:37Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 52,
+    "open_total": 51,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 2.0
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 45,
-        "percentage": 86.5
+        "count": 44,
+        "percentage": 86.3
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.8
+        "percentage": 5.9
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 2.0
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 2.0
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 2.0
       }
     ],
     "by_status": [
@@ -61,12 +61,12 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 50
+        "count": 49
       },
       {
         "status": "done",
         "emoji": "✅",
-        "count": 120
+        "count": 121
       }
     ]
   },
@@ -771,19 +771,6 @@
         "list composition"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3534"
-    },
-    {
-      "number": 3569,
-      "title": "Node audit configuration",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-10-21",
-      "updated": "2026-12-08",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
     },
     {
       "number": 3575,
@@ -2925,9 +2912,29 @@
       "updated": "2026-12-09",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
+    },
+    {
+      "number": 3569,
+      "title": "Node audit configuration",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [],
+      "created": "2026-10-21",
+      "updated": "2026-12-08",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-09T17:05:37Z",
+      "kind": "closed",
+      "issue": 3569,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3569",
+      "title": "Node audit configuration"
+    },
     {
       "ts": "2026-12-09T15:49:45Z",
       "kind": "pr",
@@ -4591,14 +4598,6 @@
       "issue": 3230,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3230",
       "title": "Add Compose API initializer for multiple config search path entries"
-    },
-    {
-      "ts": "2026-09-28T21:33:34Z",
-      "kind": "pr",
-      "issue": 3230,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3230",
-      "title": "Add Compose API initializer for multiple config search path entries",
-      "detail": "unlinked #3485"
     }
   ]
 }
