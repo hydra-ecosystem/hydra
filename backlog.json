@@ -1,27 +1,27 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T08:59:44Z",
+  "generated_at": "2026-12-09T09:09:16Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 53,
+    "open_total": 52,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
-        "count": 2,
-        "percentage": 3.8
+        "count": 1,
+        "percentage": 1.9
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
         "count": 45,
-        "percentage": 84.9
+        "percentage": 86.5
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.7
+        "percentage": 5.8
       },
       {
         "category": "Question",
@@ -61,12 +61,12 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 49
+        "count": 48
       },
       {
         "status": "done",
         "emoji": "✅",
-        "count": 119
+        "count": 120
       }
     ]
   },
@@ -913,21 +913,6 @@
       "updated": "2026-11-21",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
-    },
-    {
-      "number": 3627,
-      "title": "[Bug]lucky",
-      "category": "Bug",
-      "category_emoji": "🐛",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-11-26",
-      "updated": "2026-11-26",
-      "labels": [
-        "bug"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
     },
     {
       "number": 385,
@@ -2935,9 +2920,31 @@
       "updated": "2026-12-09",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
+    },
+    {
+      "number": 3627,
+      "title": "[Bug]lucky",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [],
+      "created": "2026-11-26",
+      "updated": "2026-11-26",
+      "labels": [
+        "bug"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-09T09:09:16Z",
+      "kind": "closed",
+      "issue": 3627,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3627",
+      "title": "[Bug]lucky"
+    },
     {
       "ts": "2026-12-09T07:53:50Z",
       "kind": "closed",
@@ -4606,14 +4613,6 @@
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
       "title": "follow up with shell testing for #1842",
       "detail": "unlinked #3484"
-    },
-    {
-      "ts": "2026-09-28T06:17:06Z",
-      "kind": "status",
-      "issue": 1885,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
-      "title": "follow up with shell testing for #1842",
-      "detail": "in progress → not started"
     }
   ]
 }
