@@ -466,7 +466,7 @@ def lint_core_impl(session: Session) -> None:
         for d in dirs:
             session.run(
                 *_pyrefly_cmd(extra_search_paths=[d]),
-                d,
+                f"{d}/**/*.py",
                 silent=SILENT,
             )
 
@@ -475,7 +475,7 @@ def lint_core_impl(session: Session) -> None:
         for d in dirs:
             session.run(
                 *_pyrefly_cmd(extra_search_paths=[d]),
-                d,
+                f"{d}/**/*.py",
                 silent=SILENT,
             )
 
@@ -529,8 +529,8 @@ def lint_plugin(session: Session, plugin: Plugin) -> None:
             python_version=None,
             extra_search_paths=[path],
         ),
-        f"{path}/{source_dir}",
-        *files,
+        f"{path}/{source_dir}/**/*.py",
+        *(f"{directory}/**/*.py" for directory in files),
         silent=SILENT,
     )
 

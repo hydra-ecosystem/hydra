@@ -143,7 +143,7 @@ class RangeSweep(Sweep):
                 value = transformer(value)
             yield value
 
-    def range(self) -> range | FloatRange:
+    def range(self) -> builtins.range | FloatRange:
         assert self.start is not None
         assert self.stop is not None
 
@@ -246,7 +246,7 @@ class Transformer:
         return x
 
     @staticmethod
-    def str(x: ParsedElementType) -> str:
+    def str(x: ParsedElementType) -> builtins.str:
         return Override._get_value_element_as_str(x)
 
     @staticmethod

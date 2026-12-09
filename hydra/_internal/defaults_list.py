@@ -1020,7 +1020,8 @@ def config_not_found_error(repo: IConfigRepository, tree: DefaultsTreeNode) -> N
     if norm_node is not None:
         old_path = _get_old_path(tree)
         if repo.config_exists(old_path):
-            orig_gp = getattr(norm_node, "original_group", "")
+            orig_gp = norm_node.original_group
+            assert orig_gp is not None
             norm_gp = norm_node.group
             assert norm_gp is not None
             msg = dedent(f"""\
