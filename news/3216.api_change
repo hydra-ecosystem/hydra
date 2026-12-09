@@ -1,12 +1,7 @@
-`hydra.utils.instantiate()` now resolves configured interpolations as recursive
-traversal reaches them instead of resolving the entire input configuration up
-front. With `_recursive_=False`, `_convert_="none"`, and no call-site overrides,
-configured OmegaConf containers passed as target arguments retain their
-identity. The source configuration is temporarily read-only during instantiation;
-constructors can opt in to mutation with OmegaConf's `read_write()` context
-manager. Such mutations affect the input configuration. See the
-[Hydra 1.4 instantiate migration guide](https://hydra.cc/docs/upgrades/1.3_to_1.4/instantiate_resolution/)
-for details.
-Plain Python call-site overrides must be concrete runtime values; `???` and
-interpolation syntax are rejected. Explicit OmegaConf containers retain normal
-OmegaConf semantics.
+`hydra.utils.instantiate()` resolves interpolations as it traverses the config.
+With `_recursive_=False`, `_convert_="none"`, and no call-site overrides,
+OmegaConf arguments retain their identity; constructor mutations can affect the
+input config. Use `isolate=True` to pass independent, resolved config arguments.
+Plain Python call-site overrides must contain concrete values; `???` and
+interpolation syntax are rejected. See the
+[Hydra 1.4 instantiate migration guide](https://hydra.cc/docs/upgrades/1.3_to_1.4/instantiate_resolution/).
