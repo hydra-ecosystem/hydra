@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T09:09:16Z",
+  "generated_at": "2026-12-09T15:12:24Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 52,
@@ -51,7 +51,7 @@
       {
         "status": "community PR",
         "emoji": "🤝",
-        "count": 3
+        "count": 2
       },
       {
         "status": "blocked",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 48
+        "count": 49
       },
       {
         "status": "done",
@@ -121,26 +121,6 @@
         "blocked"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/993"
-    },
-    {
-      "number": 3575,
-      "title": "[Documentation] Explain config loading using a virtual filesystem perspective",
-      "category": "Documentation",
-      "category_emoji": "📄",
-      "status": "community PR",
-      "status_emoji": "🤝",
-      "prs": [
-        {
-          "number": 3629,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3629"
-        }
-      ],
-      "created": "2026-10-23",
-      "updated": "2026-10-23",
-      "labels": [
-        "documentation"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
     },
     {
       "number": 3594,
@@ -913,6 +893,21 @@
       "updated": "2026-11-21",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
+    },
+    {
+      "number": 3575,
+      "title": "[Documentation] Explain config sources and the config search path",
+      "category": "Documentation",
+      "category_emoji": "📄",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-10-23",
+      "updated": "2026-12-09",
+      "labels": [
+        "documentation"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
     },
     {
       "number": 385,
@@ -2904,6 +2899,21 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3625"
     },
     {
+      "number": 3627,
+      "title": "[Bug]lucky",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [],
+      "created": "2026-11-26",
+      "updated": "2026-11-26",
+      "labels": [
+        "bug"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
+    },
+    {
       "number": 3634,
       "title": "Keep the merged-context instantiate fix without automatic config freezing",
       "category": "Enhancement",
@@ -2920,24 +2930,25 @@
       "updated": "2026-12-09",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
-    },
-    {
-      "number": 3627,
-      "title": "[Bug]lucky",
-      "category": "Bug",
-      "category_emoji": "🐛",
-      "status": "done",
-      "status_emoji": "✅",
-      "prs": [],
-      "created": "2026-11-26",
-      "updated": "2026-11-26",
-      "labels": [
-        "bug"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3627"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-09T15:12:24Z",
+      "kind": "pr",
+      "issue": 3575,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575",
+      "title": "[Documentation] Explain config sources and the config search path",
+      "detail": "unlinked #3629"
+    },
+    {
+      "ts": "2026-12-09T15:12:24Z",
+      "kind": "status",
+      "issue": 3575,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575",
+      "title": "[Documentation] Explain config sources and the config search path",
+      "detail": "community PR → not started"
+    },
     {
       "ts": "2026-12-09T09:09:16Z",
       "kind": "closed",
@@ -4593,26 +4604,6 @@
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3230",
       "title": "Add Compose API initializer for multiple config search path entries",
       "detail": "linked #3485"
-    },
-    {
-      "ts": "2026-09-28T08:28:10Z",
-      "kind": "status",
-      "issue": 3230,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3230",
-      "title": "Add Compose API initializer for multiple config search path entries",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3485,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3485"
-      }
-    },
-    {
-      "ts": "2026-09-28T06:17:06Z",
-      "kind": "pr",
-      "issue": 1885,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
-      "title": "follow up with shell testing for #1842",
-      "detail": "unlinked #3484"
     }
   ]
 }

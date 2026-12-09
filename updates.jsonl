@@ -1085,3 +1085,5 @@
 {"ts": "2026-12-09T07:53:50Z", "kind": "closed", "issue": 3625, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3625", "title": "[Bug] Concurrent instantiate() leaves the source config read-only"}
 {"ts": "2026-12-09T07:53:50Z", "kind": "closed", "issue": 3634, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3634", "title": "Keep the merged-context instantiate fix without automatic config freezing"}
 {"ts": "2026-12-09T09:09:16Z", "kind": "closed", "issue": 3627, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3627", "title": "[Bug]lucky"}
+{"ts": "2026-12-09T15:12:24Z", "kind": "status", "issue": 3575, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575", "title": "[Documentation] Explain config sources and the config search path", "detail": "community PR → not started"}
+{"ts": "2026-12-09T15:12:24Z", "kind": "pr", "issue": 3575, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3575", "title": "[Documentation] Explain config sources and the config search path", "detail": "unlinked #3629"}
