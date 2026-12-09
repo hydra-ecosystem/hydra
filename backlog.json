@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T17:05:37Z",
+  "generated_at": "2026-12-09T17:18:10Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 51,
@@ -2743,6 +2743,19 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3568"
     },
     {
+      "number": 3569,
+      "title": "Node audit configuration",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [],
+      "created": "2026-10-21",
+      "updated": "2026-12-08",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
+    },
+    {
       "number": 3579,
       "title": "[Bug] instantiate() fails with TypeError: 'UnionNode' object is not subscriptable for union-typed configs",
       "category": "Bug",
@@ -2912,19 +2925,6 @@
       "updated": "2026-12-09",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
-    },
-    {
-      "number": 3569,
-      "title": "Node audit configuration",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "done",
-      "status_emoji": "✅",
-      "prs": [],
-      "created": "2026-10-21",
-      "updated": "2026-12-08",
-      "labels": [],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
     }
   ],
   "updates": [
