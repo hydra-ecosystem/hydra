@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-09",
-  "generated_at": "2026-12-09T15:12:24Z",
+  "generated_at": "2026-12-09T15:35:45Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 52,
@@ -791,6 +791,21 @@
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3569"
     },
     {
+      "number": 3575,
+      "title": "[Documentation] Explain config sources and the config search path",
+      "category": "Documentation",
+      "category_emoji": "📄",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-10-23",
+      "updated": "2026-12-09",
+      "labels": [
+        "documentation"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
+    },
+    {
       "number": 3576,
       "title": "Add per-name {item} substitution to override aliases",
       "category": "Enhancement",
@@ -893,21 +908,6 @@
       "updated": "2026-11-21",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
-    },
-    {
-      "number": 3575,
-      "title": "[Documentation] Explain config sources and the config search path",
-      "category": "Documentation",
-      "category_emoji": "📄",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-10-23",
-      "updated": "2026-12-09",
-      "labels": [
-        "documentation"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3575"
     },
     {
       "number": 385,
