@@ -118,7 +118,7 @@
     "753": "2026-09-05",
     "845": "2026-09-29"
   },
-  "generated_at": "2026-12-09T06:29:52Z",
+  "generated_at": "2026-12-09T06:56:35Z",
   "issues": {
     "1085": {
       "category": "Enhancement",
@@ -677,7 +677,7 @@
       "state": "OPEN",
       "status": "in progress",
       "title": "[Bug] Concurrent instantiate() leaves the source config read-only",
-      "updated_at": "2026-12-09T06:28:36Z"
+      "updated_at": "2026-12-09T06:32:30Z"
     },
     "3627": {
       "category": "Bug",
@@ -701,7 +701,7 @@
       "state": "OPEN",
       "status": "in progress",
       "title": "Keep the merged-context instantiate fix without automatic config freezing",
-      "updated_at": "2026-12-09T06:28:35Z"
+      "updated_at": "2026-12-09T06:32:31Z"
     },
     "468": {
       "category": "Enhancement",
