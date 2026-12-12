@@ -1,45 +1,45 @@
 {
   "generated_on": "2026-12-12",
-  "generated_at": "2026-12-12T07:10:09Z",
+  "generated_at": "2026-12-12T09:38:42Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 51,
+    "open_total": 52,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 1,
-        "percentage": 2.0
+        "percentage": 1.9
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 44,
-        "percentage": 86.3
+        "count": 45,
+        "percentage": 86.5
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.9
+        "percentage": 5.8
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 2.0
+        "percentage": 1.9
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 2.0
+        "percentage": 1.9
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 2.0
+        "percentage": 1.9
       }
     ],
     "by_status": [
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 49
+        "count": 50
       },
       {
         "status": "done",
@@ -890,6 +890,19 @@
       "updated": "2026-11-21",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3622"
+    },
+    {
+      "number": 3641,
+      "title": "[Feature Request] Explore source-relative resource access through ConfigSource",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-12",
+      "updated": "2026-12-12",
+      "labels": [],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3641"
     },
     {
       "number": 385,
@@ -2929,6 +2942,13 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-12T09:38:42Z",
+      "kind": "new",
+      "issue": 3641,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3641",
+      "title": "[Feature Request] Explore source-relative resource access through ConfigSource"
+    },
+    {
       "ts": "2026-12-09T17:05:37Z",
       "kind": "closed",
       "issue": 3569,
@@ -4591,13 +4611,6 @@
       "issue": 3486,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3486",
       "title": "Modernize type annotations for Python 3.10+"
-    },
-    {
-      "ts": "2026-09-28T21:45:32Z",
-      "kind": "closed",
-      "issue": 3230,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3230",
-      "title": "Add Compose API initializer for multiple config search path entries"
     }
   ]
 }

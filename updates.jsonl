@@ -1090,3 +1090,4 @@
 {"ts": "2026-12-09T15:49:45Z", "kind": "status", "issue": 993, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/993", "title": "Create a working directory abstraction", "detail": "community PR → not started"}
 {"ts": "2026-12-09T15:49:45Z", "kind": "pr", "issue": 993, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/993", "title": "Create a working directory abstraction", "detail": "unlinked #3630"}
 {"ts": "2026-12-09T17:05:37Z", "kind": "closed", "issue": 3569, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3569", "title": "Node audit configuration"}
+{"ts": "2026-12-12T09:38:42Z", "kind": "new", "issue": 3641, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3641", "title": "[Feature Request] Explore source-relative resource access through ConfigSource"}
