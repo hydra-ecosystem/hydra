@@ -1,27 +1,27 @@
 {
   "generated_on": "2026-12-13",
-  "generated_at": "2026-12-13T07:10:03Z",
+  "generated_at": "2026-12-13T14:16:39Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 52,
+    "open_total": 53,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
-        "count": 1,
-        "percentage": 1.9
+        "count": 2,
+        "percentage": 3.8
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
         "count": 45,
-        "percentage": 86.5
+        "percentage": 84.9
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.8
+        "percentage": 5.7
       },
       {
         "category": "Question",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 50
+        "count": 51
       },
       {
         "status": "done",
@@ -903,6 +903,21 @@
       "updated": "2026-12-12",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3641"
+    },
+    {
+      "number": 3642,
+      "title": "[Bug]",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-13",
+      "updated": "2026-12-13",
+      "labels": [
+        "bug"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3642"
     },
     {
       "number": 385,
@@ -2942,6 +2957,13 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-13T14:16:39Z",
+      "kind": "new",
+      "issue": 3642,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3642",
+      "title": "[Bug]"
+    },
+    {
       "ts": "2026-12-12T09:38:42Z",
       "kind": "new",
       "issue": 3641,
@@ -4604,13 +4626,6 @@
         "number": 3487,
         "url": "https://github.com/hydra-ecosystem/hydra/pull/3487"
       }
-    },
-    {
-      "ts": "2026-09-28T22:05:02Z",
-      "kind": "new",
-      "issue": 3486,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3486",
-      "title": "Modernize type annotations for Python 3.10+"
     }
   ]
 }
