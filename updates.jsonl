@@ -1092,3 +1092,4 @@
 {"ts": "2026-12-09T17:05:37Z", "kind": "closed", "issue": 3569, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3569", "title": "Node audit configuration"}
 {"ts": "2026-12-12T09:38:42Z", "kind": "new", "issue": 3641, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3641", "title": "[Feature Request] Explore source-relative resource access through ConfigSource"}
 {"ts": "2026-12-13T14:16:39Z", "kind": "new", "issue": 3642, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3642", "title": "[Bug]"}
+{"ts": "2026-12-21T05:45:00Z", "kind": "new", "issue": 3644, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3644", "title": "[Bug] Global switch to turn off overlay since they are conflicting with other overlays (RTSS DISCORD etc)"}

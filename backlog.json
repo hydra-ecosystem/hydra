@@ -1,27 +1,27 @@
 {
-  "generated_on": "2026-12-20",
-  "generated_at": "2026-12-20T07:08:52Z",
+  "generated_on": "2026-12-21",
+  "generated_at": "2026-12-21T05:45:00Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 53,
+    "open_total": 54,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
-        "count": 2,
-        "percentage": 3.8
+        "count": 3,
+        "percentage": 5.6
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
         "count": 45,
-        "percentage": 84.9
+        "percentage": 83.3
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.7
+        "percentage": 5.6
       },
       {
         "category": "Question",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 51
+        "count": 52
       },
       {
         "status": "done",
@@ -918,6 +918,21 @@
         "bug"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3642"
+    },
+    {
+      "number": 3644,
+      "title": "[Bug] Global switch to turn off overlay since they are conflicting with other overlays (RTSS DISCORD etc)",
+      "category": "Bug",
+      "category_emoji": "🐛",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-21",
+      "updated": "2026-12-21",
+      "labels": [
+        "bug"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3644"
     },
     {
       "number": 385,
@@ -2957,6 +2972,13 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-21T05:45:00Z",
+      "kind": "new",
+      "issue": 3644,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3644",
+      "title": "[Bug] Global switch to turn off overlay since they are conflicting with other overlays (RTSS DISCORD etc)"
+    },
+    {
       "ts": "2026-12-13T14:16:39Z",
       "kind": "new",
       "issue": 3642,
@@ -4614,18 +4636,6 @@
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/845",
       "title": "Add a standalone page describing @hydra.main() in details.",
       "detail": "linked #3487"
-    },
-    {
-      "ts": "2026-09-28T22:38:42Z",
-      "kind": "status",
-      "issue": 845,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/845",
-      "title": "Add a standalone page describing @hydra.main() in details.",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3487,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3487"
-      }
     }
   ]
 }
