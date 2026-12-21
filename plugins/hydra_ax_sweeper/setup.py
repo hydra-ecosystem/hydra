@@ -32,7 +32,8 @@ setup(
     install_requires=[
         "hydra-core>=1.4.0.dev1,<1.5.0.dev0",
         "ax-platform>=1.2.4,<1.3.0",
-        "torch>=2.2",
+        # torch 2.16 removed torch.jit.script, which the Ax/BoTorch/Pyro stack still uses.
+        "torch>=2.2,<2.16",
     ],
     include_package_data=True,
 )
