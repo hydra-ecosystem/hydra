@@ -30,6 +30,14 @@ minimumReleaseAgeExclude:
   - fast-uri@3.1.8
   - joi@17.13.8
   - shell-quote@1.12.0
+  - cross-spawn@7.1.2
+  - fast-uri@3.1.9
+  - follow-redirects@1.16.3
+  - joi@17.13.9
+  - postcss-selector-parser@6.1.6
+  - semver@6.3.2
+  - semver@7.8.6
+  - terser@5.51.4
 overrides:
   "@babel/core": "7.29.6"
   "@babel/plugin-transform-modules-systemjs": "7.29.4"
