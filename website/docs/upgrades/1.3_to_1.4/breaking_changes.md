@@ -236,7 +236,7 @@ Upgrade bundled plugins alongside Hydra. Their current versions require
 
 | Plugin | Dependency changes |
 | --- | --- |
-| Ax Sweeper | Python 3.11–3.14; `ax-platform>=1.2.4,<1.3.0`; `torch>=2.2` |
+| Ax Sweeper | Python 3.11–3.14; `ax-platform>=1.2.4,<1.3.0`; `torch>=2.2,<2.16` |
 | Joblib Launcher | `joblib>=1.5.3` |
 | Nevergrad Sweeper | `nevergrad>=1.0.12` |
 | Optuna Sweeper | `optuna>=4.9.0,<6.0.0` |

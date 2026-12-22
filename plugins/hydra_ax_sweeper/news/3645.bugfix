@@ -1,0 +1,1 @@
+Restrict torch to versions below 2.16, which removed torch.jit.script
