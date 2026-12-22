@@ -1,45 +1,45 @@
 {
   "generated_on": "2026-12-22",
-  "generated_at": "2026-12-22T08:30:43Z",
+  "generated_at": "2026-12-22T12:55:35Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 54,
+    "open_total": 55,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.6
+        "percentage": 5.5
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 45,
-        "percentage": 83.3
+        "count": 46,
+        "percentage": 83.6
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.6
+        "percentage": 5.5
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       }
     ],
     "by_status": [
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 52
+        "count": 53
       },
       {
         "status": "done",
@@ -933,6 +933,21 @@
         "bug"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3644"
+    },
+    {
+      "number": 3646,
+      "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-22",
+      "updated": "2026-12-22",
+      "labels": [
+        "enhancement"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3646"
     },
     {
       "number": 385,
@@ -2972,6 +2987,13 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-22T12:55:35Z",
+      "kind": "new",
+      "issue": 3646,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3646",
+      "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)"
+    },
+    {
       "ts": "2026-12-21T05:45:00Z",
       "kind": "new",
       "issue": 3644,
@@ -4628,14 +4650,6 @@
       "issue": 845,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/845",
       "title": "Add a standalone page describing @hydra.main() in details."
-    },
-    {
-      "ts": "2026-09-28T22:38:42Z",
-      "kind": "pr",
-      "issue": 845,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/845",
-      "title": "Add a standalone page describing @hydra.main() in details.",
-      "detail": "linked #3487"
     }
   ]
 }

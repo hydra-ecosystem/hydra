@@ -122,7 +122,7 @@
     "753": "2026-09-05",
     "845": "2026-09-29"
   },
-  "generated_at": "2026-12-22T08:30:43Z",
+  "generated_at": "2026-12-22T12:55:35Z",
   "issues": {
     "1085": {
       "category": "Enhancement",
@@ -692,6 +692,18 @@
       "status": "not started",
       "title": "[Bug] Global switch to turn off overlay since they are conflicting with other overlays (RTSS DISCORD etc)",
       "updated_at": "2026-12-21T05:43:20Z"
+    },
+    "3646": {
+      "category": "Enhancement",
+      "created_at": "2026-12-22T12:54:07Z",
+      "labels": [
+        "enhancement"
+      ],
+      "pr_numbers": [],
+      "state": "OPEN",
+      "status": "not started",
+      "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)",
+      "updated_at": "2026-12-22T12:54:07Z"
     },
     "468": {
       "category": "Enhancement",
