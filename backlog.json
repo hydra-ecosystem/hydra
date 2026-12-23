@@ -1,45 +1,45 @@
 {
-  "generated_on": "2026-12-22",
-  "generated_at": "2026-12-22T12:55:35Z",
+  "generated_on": "2026-12-23",
+  "generated_at": "2026-12-23T07:08:58Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 55,
+    "open_total": 54,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.5
+        "percentage": 5.6
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 46,
-        "percentage": 83.6
+        "count": 45,
+        "percentage": 83.3
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.5
+        "percentage": 5.6
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.9
       }
     ],
     "by_status": [
@@ -61,12 +61,12 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 53
+        "count": 52
       },
       {
         "status": "done",
         "emoji": "✅",
-        "count": 121
+        "count": 122
       }
     ]
   },
@@ -933,21 +933,6 @@
         "bug"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3644"
-    },
-    {
-      "number": 3646,
-      "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)",
-      "category": "Enhancement",
-      "category_emoji": "✨",
-      "status": "not started",
-      "status_emoji": "⬜",
-      "prs": [],
-      "created": "2026-12-22",
-      "updated": "2026-12-22",
-      "labels": [
-        "enhancement"
-      ],
-      "url": "https://github.com/hydra-ecosystem/hydra/issues/3646"
     },
     {
       "number": 385,
@@ -2983,9 +2968,31 @@
       "updated": "2026-12-09",
       "labels": [],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3634"
+    },
+    {
+      "number": 3646,
+      "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "done",
+      "status_emoji": "✅",
+      "prs": [],
+      "created": "2026-12-22",
+      "updated": "2026-12-22",
+      "labels": [
+        "enhancement"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3646"
     }
   ],
   "updates": [
+    {
+      "ts": "2026-12-23T07:08:58Z",
+      "kind": "closed",
+      "issue": 3646,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3646",
+      "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)"
+    },
     {
       "ts": "2026-12-22T12:55:35Z",
       "kind": "new",
@@ -4643,13 +4650,6 @@
         "number": 3488,
         "url": "https://github.com/hydra-ecosystem/hydra/pull/3488"
       }
-    },
-    {
-      "ts": "2026-09-29T07:15:54Z",
-      "kind": "closed",
-      "issue": 845,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/845",
-      "title": "Add a standalone page describing @hydra.main() in details."
     }
   ]
 }
