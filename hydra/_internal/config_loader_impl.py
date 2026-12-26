@@ -21,6 +21,13 @@ from omegaconf.errors import (
 )
 from omegaconf.omegaconf import _select_one
 
+from hydra._internal.authorization import (
+    _INVOCATION_MARKER,
+    _INVOCATION_OVERRIDE,
+    _config_load_guard,
+    _declare_source,
+    _source_key,
+)
 from hydra._internal.config_repository import (
     CachingConfigRepository,
     ConfigRepository,
@@ -58,6 +65,9 @@ class ConfigLoaderImpl(ConfigLoader):
         self.config_search_path = config_search_path
         self.repository = ConfigRepository(config_search_path=config_search_path)
         self._active_repository: IConfigRepository | None = None
+        # Sources the activated run/multirun invocation selected literally; its
+        # sweep jobs reuse them. Plain Compose and inspection calls never change it.
+        self._invocation_sources: frozenset[str] = frozenset()
 
     def get_override_aliases(self, config_name: str | None) -> OverrideAliases:
         if config_name is None:
@@ -93,9 +103,12 @@ class ConfigLoaderImpl(ConfigLoader):
                     message=f"{e}\nAlias expansion: {overrides[index]!r} -> {expanded[index]!r}",
                 ) from e
             raise
-        for original, override in zip(overrides, parsed):
+        for index, (original, override) in enumerate(zip(overrides, parsed)):
             if original != override.input_line:
                 override.original_input_line = original
+            elif index >= alias_start:
+                # A literal invocation input; saved rerun values stay requests.
+                setattr(override, _INVOCATION_MARKER, _INVOCATION_OVERRIDE)
         return parsed
 
     @staticmethod
@@ -234,7 +247,9 @@ class ConfigLoaderImpl(ConfigLoader):
         for source in self.get_sources():
             # if specified, make sure main config search path exists
             if source.provider == "main":
-                if not source.available():
+                with _config_load_guard():
+                    available = source.available()
+                if not available:
                     if source.scheme() == "pkg":
                         if source.path == "":
                             msg = (
@@ -345,9 +360,11 @@ class ConfigLoaderImpl(ConfigLoader):
             )
 
         override = None
+        literal = False
         for v in parsed_overrides:
             if is_searchpath_override(v):
                 override = v.value()
+                literal = getattr(v, _INVOCATION_MARKER, None) is _INVOCATION_OVERRIDE
                 break
 
         searchpath = OmegaConf.select(primary_config, "hydra.searchpath")
@@ -373,16 +390,29 @@ class ConfigLoaderImpl(ConfigLoader):
             if not isinstance(v, str):
                 _err()
 
+        call_sources: set[str] = set()
         new_csp = copy.deepcopy(self.config_search_path)
         schema = new_csp.get_path().pop(-1)
         assert schema.provider == "schema"
         for sp in searchpath:
             new_csp.append(provider=provider, path=sp)
+            element = new_csp.get_path()[-1]
+            if literal and "${" not in sp:
+                # A literal CLI/Compose selection authorizes this invocation only.
+                _declare_source(element, "call")
+                call_sources.add(_source_key(sp))
+            elif not literal and self._is_invocation_source(sp):
+                # Sweep jobs recompose the invocation's own literal selections.
+                _declare_source(element, "invocation")
         new_csp.append("schema", "structured://")
+        _declare_source(new_csp.get_path()[-1], "initializer")
         repo.initialize_sources(new_csp)
+        repo._call_sources = frozenset(call_sources)
 
         for source in repo.get_sources():
-            if not source.available():
+            with _config_load_guard():
+                available = source.available()
+            if not available:
                 warnings.warn(
                     category=UserWarning,
                     message=(
@@ -390,6 +420,12 @@ class ConfigLoaderImpl(ConfigLoader):
                         " available."
                     ),
                 )
+
+    def _is_invocation_source(self, path: str) -> bool:
+        try:
+            return _source_key(path) in self._invocation_sources
+        except ConfigCompositionException:
+            return False
 
     def _parse_overrides_and_create_caching_repo(
         self,
@@ -498,6 +534,7 @@ class ConfigLoaderImpl(ConfigLoader):
 
         if activate_config_repository:
             self._active_repository = caching_repo
+            self._invocation_sources = caching_repo._call_sources
 
         return cfg
 
