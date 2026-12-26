@@ -426,3 +426,22 @@ def test_rerun_does_not_expand_saved_overrides(
         assert saved.trainer.batch_size == expected
         assert saved.step == 2
     assert err == ""
+
+
+def test_alias_expanded_searchpath_cannot_grant(tmp_path: Path) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy, replace
+    from hydra.errors import ConfigCompositionException
+
+    (tmp_path / "extra").mkdir()
+    OmegaConf.save(
+        {"hydra": {"aliases": {"sp": "hydra.searchpath"}}}, tmp_path / "primary.yaml"
+    )
+    extra = str(tmp_path / "extra")
+    with AuthorizationPolicy(allowed_search_path_entries=replace([])):
+        loader(tmp_path).load_configuration(
+            "primary", [f"hydra.searchpath=[{extra}]"], RunMode.RUN
+        )
+        with pytest.raises(ConfigCompositionException, match="is not authorized"):
+            loader(tmp_path).load_configuration(
+                "primary", [f"sp=[{extra}]"], RunMode.RUN
+            )

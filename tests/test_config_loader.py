@@ -1,4 +1,5 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
+import copy
 import re
 from dataclasses import dataclass, field
 from textwrap import dedent
@@ -6,7 +7,7 @@ from typing import Any, cast
 
 from omegaconf import MISSING, DictConfig, OmegaConf, ValidationError, open_dict
 from omegaconf.errors import InterpolationResolutionError
-from pytest import mark, param, raises
+from pytest import fixture, mark, param, raises
 
 from hydra import __version__, version
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
@@ -1150,3 +1151,220 @@ def test_hydra_job_override_dirname_uses_legacy_options(
     )
 
     assert cfg.hydra.job.override_dirname == "+a-1-2/+a-1"
+
+
+@fixture
+def source_configs(tmp_path: Any) -> Any:
+    (tmp_path / "extra" / "grp").mkdir(parents=True)
+    (tmp_path / "extra" / "grp" / "opt.yaml").write_text("extra: 1\n")
+    OmegaConf.save({"x": 1}, tmp_path / "plain.yaml")
+    OmegaConf.save(
+        {"hydra": {"searchpath": [str(tmp_path / "extra")]}},
+        tmp_path / "requests.yaml",
+    )
+    return tmp_path
+
+
+def _checked_sources() -> Any:
+    from hydra._internal.authorization import AuthorizationPolicy, replace
+
+    return AuthorizationPolicy(allowed_search_path_entries=replace([]))
+
+
+def test_literal_searchpath_override_authorizes_only_its_call(
+    source_configs: Any,
+) -> None:
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
+    with _checked_sources():
+        cfg = loader.load_configuration("plain", [selected, "+grp=opt"], RunMode.RUN)
+        assert cfg.grp.extra == 1
+        # The next call no longer sees the source: grp is a plain value now.
+        later = loader.load_configuration("plain", ["+grp=opt"], RunMode.RUN)
+        assert later.grp == "opt"
+
+
+@mark.parametrize(
+    "case", ["config", "saved", "interpolated", "group_options", "unchecked"]
+)
+def test_config_derived_source_requests_cannot_grant(
+    source_configs: Any, monkeypatch: Any, case: str
+) -> None:
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    extra = str(source_configs / "extra")
+    monkeypatch.setenv("EXTRA_SOURCE", extra)
+
+    def compose() -> Any:
+        if case in ("config", "unchecked"):
+            return loader.load_configuration("requests", [], RunMode.RUN)
+        if case == "group_options":
+            return loader.get_group_options("grp", config_name="requests")
+        override = (
+            f"hydra.searchpath=[{extra}]"
+            if case == "saved"
+            else "hydra.searchpath=[${oc.env:EXTRA_SOURCE}]"
+        )
+        # Saved values precede alias_start; an interpolated value is a literal
+        # invocation input whose entry still cannot grant.
+        alias_start = 1 if case == "saved" else 0
+        parsed = loader.parse_overrides("plain", [override], alias_start=alias_start)
+        return loader._load_configuration(
+            "plain", [override], RunMode.RUN, True, True, False, False, parsed
+        )
+
+    if case == "unchecked":
+        compose()
+        return
+    with _checked_sources():
+        with raises(ConfigCompositionException, match="is not authorized"):
+            compose()
+
+
+def test_sweep_recomposition_reuses_invocation_selections(source_configs: Any) -> None:
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    extra = source_configs / "extra"
+    other = source_configs / "other"
+    (other / "grp").mkdir(parents=True)
+    (other / "grp" / "opt.yaml").write_text("other: 1\n")
+    selected = f"hydra.searchpath=[{extra}]"
+
+    def sweep_job(master: Any, searchpath: str | None = None) -> Any:
+        if searchpath is not None:
+            # Saved job config is data: a different entry there is a request.
+            master = copy.deepcopy(master)
+            with open_dict(master):
+                master.hydra.overrides.hydra = [searchpath]
+        return loader.load_sweep_config(master, ["+grp=opt"])
+
+    with _checked_sources():
+        # The activated multirun controller selects the source literally.
+        master = loader._load_configuration(
+            "plain", [selected], RunMode.MULTIRUN, True, True, False, True
+        )
+        # A Compose call inside a job neither clears nor extends that selection.
+        loader.load_configuration("plain", [f"hydra.searchpath=[{other}]"], RunMode.RUN)
+        loader.load_configuration("plain", [], RunMode.RUN)
+        assert sweep_job(master).grp.extra == 1
+        with raises(ConfigCompositionException, match="is not authorized"):
+            sweep_job(master, f"hydra.searchpath=[{other}]")
+        # A new activated invocation without the selection replaces it.
+        loader._load_configuration("plain", [], RunMode.RUN, True, True, False, True)
+        with raises(ConfigCompositionException, match="is not authorized"):
+            sweep_job(master)
+
+
+def test_pkg_config_package_import_cannot_grant(
+    tmp_path: Any, monkeypatch: Any, hydra_restore_singletons: Any
+) -> None:
+    from hydra._internal.authorization import _effective_policy
+    from hydra.errors import HydraException
+
+    package = tmp_path / "grants_on_import_pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        "from hydra._internal.authorization import AuthorizationPolicy\n"
+        "AuthorizationPolicy(allowed_search_path_entries=['x']).__enter__()\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    loader = ConfigLoaderImpl(create_config_search_path("pkg://grants_on_import_pkg"))
+    with raises(HydraException, match="while Hydra is loading configuration"):
+        loader.load_configuration(None, [], RunMode.RUN)
+    from hydra._internal.authorization import LEGACY
+
+    assert _effective_policy().allowed_search_path_entries is LEGACY
+
+
+def test_malformed_path_is_never_an_invocation_source(source_configs: Any) -> None:
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    assert not loader._is_invocation_source("pkg://bad..name")
+
+
+def test_retained_selections_only_authorize_sweep_recomposition(
+    source_configs: Any,
+) -> None:
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
+    with _checked_sources():
+        loader._load_configuration(
+            "plain", [selected], RunMode.MULTIRUN, True, True, False, True
+        )
+        # requests.yaml asks for the same source from config: still a request.
+        with raises(ConfigCompositionException, match="is not authorized"):
+            loader.load_configuration("requests", [], RunMode.RUN)
+        with raises(ConfigCompositionException, match="is not authorized"):
+            loader._load_configuration(
+                "requests", [], RunMode.RUN, True, True, False, True
+            )
+
+
+def test_malformed_literal_searchpath_reaches_the_gate(source_configs: Any) -> None:
+    from pytest import warns
+
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    malformed = "hydra.searchpath=[pkg://a..b]"
+    with warns(UserWarning, match="is not available"):
+        loader.load_configuration("plain", [malformed], RunMode.RUN)
+    with _checked_sources():
+        with raises(ConfigCompositionException, match="Invalid config source"):
+            loader.load_configuration("plain", [malformed], RunMode.RUN)
+
+
+def test_config_searchpath_resolution_runs_under_the_guard(source_configs: Any) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.errors import HydraException
+
+    def grant(_: str) -> str:
+        with AuthorizationPolicy(plugins=["x"]):
+            return str(source_configs / "extra")
+
+    OmegaConf.register_resolver("slice7_grant", grant, replace=True)
+    try:
+        OmegaConf.save(
+            {"hydra": {"searchpath": ["${slice7_grant:x}"]}},
+            source_configs / "resolves.yaml",
+        )
+        loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+        # OmegaConf wraps the guard's rejection raised inside the resolver.
+        with raises(
+            (HydraException, InterpolationResolutionError),
+            match="while Hydra is loading configuration",
+        ):
+            loader.load_configuration("resolves", [], RunMode.RUN)
+    finally:
+        OmegaConf.clear_resolver("slice7_grant")
+
+
+def test_compose_nested_in_sweep_recomposition_gets_no_retained_selection(
+    source_configs: Any, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("SLICE7_NESTED_PROBE", "1")
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    outcomes: list[str] = []
+
+    def nested_compose(_: str) -> str:
+        try:
+            loader.load_configuration("requests", [], RunMode.RUN)
+            outcomes.append("allowed")
+        except ConfigCompositionException:
+            outcomes.append("denied")
+        return "SLICE7_NESTED_PROBE"  # env_copy copies an existing variable
+
+    OmegaConf.register_resolver("slice7_nested", nested_compose, replace=True)
+    try:
+        OmegaConf.save(
+            {
+                "probe": "${slice7_nested:x}",
+                "hydra": {"job": {"env_copy": ["${probe}"]}},
+            },
+            source_configs / "nested.yaml",
+        )
+        selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
+        with _checked_sources():
+            master = loader._load_configuration(
+                "nested", [selected], RunMode.MULTIRUN, True, True, False, True
+            )
+            outcomes.clear()
+            loader.load_sweep_config(master, [])
+    finally:
+        OmegaConf.clear_resolver("slice7_nested")
+    assert outcomes and set(outcomes) == {"denied"}

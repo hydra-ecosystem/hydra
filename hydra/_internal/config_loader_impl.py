@@ -21,6 +21,13 @@ from omegaconf.errors import (
 )
 from omegaconf.omegaconf import _select_one
 
+from hydra._internal.authorization import (
+    _INVOCATION_MARKER,
+    _INVOCATION_OVERRIDE,
+    _config_load_guard,
+    _declare_source,
+    _source_key,
+)
 from hydra._internal.config_repository import (
     CachingConfigRepository,
     ConfigRepository,
@@ -58,6 +65,9 @@ class ConfigLoaderImpl(ConfigLoader):
         self.config_search_path = config_search_path
         self.repository = ConfigRepository(config_search_path=config_search_path)
         self._active_repository: IConfigRepository | None = None
+        # Sources the activated run/multirun invocation selected literally; only its
+        # sweep recomposition reuses them. Compose and inspection never change it.
+        self._invocation_sources: frozenset[str] = frozenset()
 
     def get_override_aliases(self, config_name: str | None) -> OverrideAliases:
         if config_name is None:
@@ -93,9 +103,12 @@ class ConfigLoaderImpl(ConfigLoader):
                     message=f"{e}\nAlias expansion: {overrides[index]!r} -> {expanded[index]!r}",
                 ) from e
             raise
-        for original, override in zip(overrides, parsed):
+        for index, (original, override) in enumerate(zip(overrides, parsed)):
             if original != override.input_line:
                 override.original_input_line = original
+            elif index >= alias_start:
+                # A literal invocation input; saved rerun values stay requests.
+                setattr(override, _INVOCATION_MARKER, _INVOCATION_OVERRIDE)
         return parsed
 
     @staticmethod
@@ -234,7 +247,9 @@ class ConfigLoaderImpl(ConfigLoader):
         for source in self.get_sources():
             # if specified, make sure main config search path exists
             if source.provider == "main":
-                if not source.available():
+                with _config_load_guard():
+                    available = source.available()
+                if not available:
                     if source.scheme() == "pkg":
                         if source.path == "":
                             msg = (
@@ -286,6 +301,7 @@ class ConfigLoaderImpl(ConfigLoader):
         skip_missing_defaults: bool,
         activate_config_repository: bool,
         parsed_overrides: list[Override] | None = None,
+        sweep_recomposition: bool = False,
     ) -> DictConfig:
         if parsed_overrides is None:
             self.ensure_main_config_source_available()
@@ -300,6 +316,7 @@ class ConfigLoaderImpl(ConfigLoader):
                 skip_missing_defaults=skip_missing_defaults,
                 activate_config_repository=activate_config_repository,
                 parsed_overrides=parsed_overrides,
+                sweep_recomposition=sweep_recomposition,
             )
         except (HydraException, ValueError) as e:
             context = self._alias_error_context(parsed_overrides)
@@ -320,6 +337,7 @@ class ConfigLoaderImpl(ConfigLoader):
         config_name: str | None,
         parsed_overrides: list[Override],
         repo: CachingConfigRepository,
+        sweep_recomposition: bool = False,
     ) -> None:
         if config_name is not None:
             loaded = repo.load_config(config_path=config_name)
@@ -345,12 +363,18 @@ class ConfigLoaderImpl(ConfigLoader):
             )
 
         override = None
+        literal = False
         for v in parsed_overrides:
             if is_searchpath_override(v):
                 override = v.value()
+                literal = getattr(v, _INVOCATION_MARKER, None) is _INVOCATION_OVERRIDE
                 break
 
-        searchpath = OmegaConf.select(primary_config, "hydra.searchpath")
+        with _config_load_guard():
+            # Resolve config-authored entries (and any resolvers) under the guard.
+            searchpath = OmegaConf.select(primary_config, "hydra.searchpath")
+            if override is None and isinstance(searchpath, MutableSequence):
+                searchpath = list(searchpath)
         if override is not None:
             provider = "hydra.searchpath in command-line"
             searchpath = override
@@ -373,16 +397,30 @@ class ConfigLoaderImpl(ConfigLoader):
             if not isinstance(v, str):
                 _err()
 
+        call_sources: set[str] = set()
         new_csp = copy.deepcopy(self.config_search_path)
         schema = new_csp.get_path().pop(-1)
         assert schema.provider == "schema"
         for sp in searchpath:
             new_csp.append(provider=provider, path=sp)
+            element = new_csp.get_path()[-1]
+            if literal and "${" not in sp:
+                # A literal CLI/Compose selection authorizes this invocation only.
+                _declare_source(element, "call")
+                if self._is_valid_source(sp):
+                    call_sources.add(_source_key(sp))
+            elif not literal and sweep_recomposition and self._is_invocation_source(sp):
+                # Sweep jobs recompose the invocation's own literal selections.
+                _declare_source(element, "invocation")
         new_csp.append("schema", "structured://")
+        _declare_source(new_csp.get_path()[-1], "initializer")
         repo.initialize_sources(new_csp)
+        repo._call_sources = frozenset(call_sources)
 
         for source in repo.get_sources():
-            if not source.available():
+            with _config_load_guard():
+                available = source.available()
+            if not available:
                 warnings.warn(
                     category=UserWarning,
                     message=(
@@ -391,16 +429,33 @@ class ConfigLoaderImpl(ConfigLoader):
                     ),
                 )
 
+    @staticmethod
+    def _is_valid_source(path: str) -> bool:
+        try:
+            _source_key(path)
+        except ConfigCompositionException:
+            return False
+        return True
+
+    def _is_invocation_source(self, path: str) -> bool:
+        try:
+            return _source_key(path) in self._invocation_sources
+        except ConfigCompositionException:
+            return False
+
     def _parse_overrides_and_create_caching_repo(
         self,
         config_name: str | None,
         overrides: list[str],
         parsed_overrides: list[Override] | None = None,
+        sweep_recomposition: bool = False,
     ) -> tuple[list[Override], CachingConfigRepository]:
         if parsed_overrides is None:
             parsed_overrides = self.parse_overrides(config_name, overrides)
         caching_repo = CachingConfigRepository(self.repository)
-        self._process_config_searchpath(config_name, parsed_overrides, caching_repo)
+        self._process_config_searchpath(
+            config_name, parsed_overrides, caching_repo, sweep_recomposition
+        )
         return parsed_overrides, caching_repo
 
     def _load_configuration_impl(
@@ -413,12 +468,13 @@ class ConfigLoaderImpl(ConfigLoader):
         skip_missing_defaults: bool = False,
         activate_config_repository: bool = False,
         parsed_overrides: list[Override] | None = None,
+        sweep_recomposition: bool = False,
     ) -> DictConfig:
         from hydra import __version__, version
 
         self.ensure_main_config_source_available()
         parsed_overrides, caching_repo = self._parse_overrides_and_create_caching_repo(
-            config_name, overrides, parsed_overrides
+            config_name, overrides, parsed_overrides, sweep_recomposition
         )
 
         if validate_sweep_overrides:
@@ -498,6 +554,7 @@ class ConfigLoaderImpl(ConfigLoader):
 
         if activate_config_repository:
             self._active_repository = caching_repo
+            self._invocation_sources = caching_repo._call_sources
 
         return cfg
 
@@ -510,6 +567,8 @@ class ConfigLoaderImpl(ConfigLoader):
         overrides = overrides + sweep_overrides
         # Sweep overrides are already expanded in the master config. Do not
         # expand again: a target may also happen to be another alias name.
+        # Only this recomposition (not nested Compose calls) reuses the
+        # invocation's literal source selections.
         sweep_config = self._load_configuration(
             config_name=master_config.hydra.job.config_name,
             overrides=overrides,
@@ -519,6 +578,7 @@ class ConfigLoaderImpl(ConfigLoader):
             skip_missing_defaults=False,
             activate_config_repository=False,
             parsed_overrides=OverridesParser.create().parse_overrides(overrides),
+            sweep_recomposition=True,
         )
         ConfigLoaderImpl._ensure_sweep_config_controller_unchanged(
             master_config=master_config,

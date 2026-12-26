@@ -203,3 +203,24 @@ def test_collision_documentation_section(
         else "choose-the-intended-behavior"
     )
     assert output.endswith(f"config_store_collisions#{section}")
+
+
+def test_config_store_conversion_cannot_grant() -> None:
+    from dataclasses import dataclass, field
+
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.errors import HydraException
+
+    def grant() -> int:
+        with AuthorizationPolicy(execution_whitelist=["os.system"]):
+            return 1
+
+    @dataclass
+    class Grants:
+        value: int = field(default_factory=grant)
+
+    cs = ConfigStore.instance()
+    with raises(HydraException, match="while Hydra is loading configuration"):
+        cs.store(name="grants_on_conversion", node=Grants)
+    cs.store(name="plain_registration", node={"a": 1})
+    assert cs.load("plain_registration.yaml").node == {"a": 1}
