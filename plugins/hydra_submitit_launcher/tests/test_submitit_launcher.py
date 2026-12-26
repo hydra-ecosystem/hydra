@@ -206,3 +206,27 @@ def test_failure_preserves_remote_traceback(tmp_path: Path) -> None:
             f'{filename}", line 12, in main' in output
             for filename in ("failing_app.py", "<dynamic-code>")
         )
+
+
+@mark.usefixtures("hydra_restore_singletons")
+def test_resubmission_carries_authorization_bootstrap() -> None:
+    import cloudpickle
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.core.singleton import Singleton
+    from hydra.types import HydraContext
+
+    Singleton._instances.pop(Plugins, None)
+    with AuthorizationPolicy(plugins=[], legacy_plugin_discovery=False):
+        Plugins.instance().discover()
+        context = HydraContext(config_loader=MagicMock(), callbacks=MagicMock())
+        state = Singleton.get_state()
+    launcher = submitit_launcher.LocalLauncher()
+    launcher.setup(
+        hydra_context=context, task_function=MagicMock(), config=OmegaConf.create()
+    )
+    delayed = launcher.checkpoint([], "hydra.sweep.dir", 0, "job_id", state)
+    resubmitted = cloudpickle.loads(cloudpickle.dumps(delayed))
+    # The resubmitted call installs the same policy before restoring state.
+    bootstrap = resubmitted.function.hydra_context.authorization_bootstrap
+    assert bootstrap == context.authorization_bootstrap
+    assert resubmitted.args[-1]["authorization_bootstrap"] == bootstrap

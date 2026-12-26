@@ -16,6 +16,10 @@ from .plugin import Plugin
 
 
 class Launcher(Plugin):
+    # True only when launch() runs every job inside
+    # authorization_worker_context(hydra_context.authorization_bootstrap).
+    supports_authorization_bootstrap = False
+
     @abstractmethod
     def setup(
         self,

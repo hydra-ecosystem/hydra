@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence, cast
 
+from hydra._internal.authorization import authorization_worker_context
 from hydra.core.hydra_config import HydraConfig
 from hydra.core.singleton import Singleton
 from hydra.core.utils import (
@@ -43,6 +44,23 @@ def execute_job(
     """Calls `run_job` in parallel"""
     for _ in range(task_function_unwrap_depth):
         task_function = cast(TaskFunction, getattr(task_function, "__wrapped__"))
+    with authorization_worker_context(hydra_context.authorization_bootstrap):
+        ret = _execute_job(
+            idx, overrides, hydra_context, config, task_function, singleton_state
+        )
+    if wrap_result:
+        ret = wrap_non_picklable_objects(ret, keep_wrapper=False)
+    return ret
+
+
+def _execute_job(
+    idx: int,
+    overrides: Sequence[str],
+    hydra_context: HydraContext,
+    config: DictConfig,
+    task_function: TaskFunction,
+    singleton_state: Any,
+) -> JobReturn:
     setup_globals()
     Singleton.set_state(singleton_state)
 
@@ -54,17 +72,13 @@ def execute_job(
         sweep_config.hydra.job.num = idx
     HydraConfig.instance().set_config(sweep_config)
 
-    ret = run_job(
+    return run_job(
         hydra_context=hydra_context,
         config=sweep_config,
         task_function=task_function,
         job_dir_key="hydra.sweep.dir",
         job_subdir_key="hydra.sweep.subdir",
     )
-
-    if wrap_result:
-        ret = wrap_non_picklable_objects(ret, keep_wrapper=False)
-    return ret
 
 
 def _get_multiprocessing_task_function(

@@ -1,5 +1,6 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import builtins
+import copy
 import pickle
 import sys
 import threading
@@ -1006,3 +1007,226 @@ def test_run_job_preserves_task_keyboard_interrupt_when_flush_exits(
     frames = traceback.extract_tb(task_error.__traceback__)
     assert any(frame.name == "task_function" for frame in frames)
     assert sum(frame.name == "_run_job" for frame in frames) == 1
+
+
+def test_run_job_inherits_policy_without_transported_whitelist(
+    monkeypatch: Any,
+) -> None:
+    from hydra._internal.execution_policy import execution_whitelist
+
+    expected = ("tests.test_core_utils.Allowed",)
+
+    def fake_run_job(**kwargs: Any) -> None:
+        assert _get_active_execution_whitelist() == expected
+
+    monkeypatch.setattr(utils, "_run_job", fake_run_job)
+    hydra_context = HydraContext(
+        config_loader=cast(Any, object()), callbacks=cast(Any, object())
+    )
+    with execution_whitelist(expected):
+        utils.run_job(
+            task_function=cast(Any, object()),
+            config=OmegaConf.create(),
+            job_dir_key="unused",
+            job_subdir_key=None,
+            hydra_context=hydra_context,
+        )
+
+
+def _restricted_state() -> Any:
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    # Discover afresh under the policy so its selection travels to workers.
+    Singleton._instances.pop(Plugins, None)
+    with AuthorizationPolicy(
+        plugins=[], allowed_search_path_entries=[], legacy_plugin_discovery=False
+    ):
+        Plugins.instance().discover()
+        state = copy.deepcopy(Singleton.get_state())
+    # The bootstrap itself crosses process boundaries with the trusted pickler.
+    payload = pickle.dumps(state["authorization_bootstrap"])
+    bootstrap = pickle.loads(payload)  # nosec B301: trusted test data
+    assert bootstrap == state["authorization_bootstrap"]
+    return {**state, "authorization_bootstrap": bootstrap}
+
+
+def test_worker_context_installs_policy_and_restores_worker(
+    hydra_restore_singletons: Any,
+) -> None:
+    from omegaconf.basecontainer import BaseContainer
+
+    from hydra._internal.authorization import (
+        _AUTHORIZATION_FRAMES,
+        _effective_policy,
+        authorization_worker_context,
+    )
+    from hydra.core.singleton import Singleton
+
+    state = _restricted_state()
+    bootstrap = state["authorization_bootstrap"]
+    frames = _AUTHORIZATION_FRAMES.get()
+    instances, resolvers = Singleton._instances, BaseContainer._resolvers
+    with raises(RuntimeError, match="job failed"):
+        with authorization_worker_context(bootstrap):
+            assert _effective_policy() == bootstrap.policy
+            Singleton.set_state(state)
+            assert Singleton._instances is not instances
+            raise RuntimeError("job failed")
+    assert _AUTHORIZATION_FRAMES.get() == frames
+    assert Singleton._instances is instances
+    assert BaseContainer._resolvers is resolvers
+
+
+def test_worker_restore_reuses_parent_selection(
+    hydra_restore_singletons: Any, monkeypatch: Any
+) -> None:
+    from hydra._internal.authorization import authorization_worker_context
+    from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+    from hydra.core import plugins as plugins_module
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+    from hydra.plugins.launcher import Launcher
+
+    state = _restricted_state()
+
+    def no_worker_discovery(**kwargs: Any) -> Any:
+        raise AssertionError("worker restore must not rediscover plugins")
+
+    monkeypatch.setattr(plugins_module, "entry_points", no_worker_discovery)
+    with authorization_worker_context(state["authorization_bootstrap"]):
+        Singleton.set_state(state)
+        assert Plugins.instance().discover(Launcher) == [BasicLauncher]
+
+
+def test_set_state_refuses_restricted_snapshot_without_worker_context(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra.core.singleton import Singleton
+    from hydra.errors import HydraException
+
+    state = _restricted_state()
+    with raises(HydraException, match="authorization_worker_context"):
+        Singleton.set_state(state)
+
+
+def test_plugin_rediscovery_rebuilds_config_source_schemes(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra._internal.sources_registry import SourcesRegistry
+    from hydra.core.plugins import Plugins
+    from hydra.plugins.config_source import ConfigSource
+
+    class StaleSource(ConfigSource):  # type: ignore[misc]
+        @staticmethod
+        def scheme() -> str:
+            return "stale"
+
+    SourcesRegistry.instance().types["stale"] = StaleSource
+    plugins = Plugins.instance()
+    plugins._discovery_policy = None
+    plugins.discover()
+    assert "stale" not in SourcesRegistry.instance().types
+    assert {"file", "pkg", "structured"} <= set(SourcesRegistry.instance().types)
+
+
+def test_discovery_returns_policy_with_registrations_made_during_import(
+    hydra_restore_singletons: Any, monkeypatch: Any
+) -> None:
+    from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    Singleton._instances.pop(Plugins, None)
+    plugins = Plugins.instance()
+    initialize = plugins._initialize
+
+    def register_during_discovery() -> None:
+        initialize()
+        plugins._baseline_grants.append(BasicLauncher)
+
+    monkeypatch.setattr(plugins, "_initialize", register_during_discovery)
+    policy = plugins._current_policy()
+    assert any(c is BasicLauncher for c in policy.registered_plugins)
+
+
+@mark.parametrize("selector", ["1bad:Plugin", "pkg.mod:not-valid", "pkg..mod:X"])
+def test_plugin_selector_parts_must_be_identifiers(
+    hydra_restore_singletons: Any, selector: str
+) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+    from hydra.errors import HydraException
+
+    Singleton._instances.pop(Plugins, None)
+    with AuthorizationPolicy(plugins=[selector]):
+        with raises(HydraException, match="Invalid plugin selector"):
+            Plugins.instance().discover()
+
+
+def test_in_process_worker_accepts_outer_scope_registrations(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra._internal.authorization import (
+        AuthorizationPolicy,
+        authorization_worker_context,
+    )
+    from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    class ScopedLauncher(BasicLauncher):
+        pass
+
+    Singleton._instances.pop(Plugins, None)
+    with AuthorizationPolicy(allowed_search_path_entries=[]):
+        Plugins.instance().register(ScopedLauncher)
+        state = copy.deepcopy(Singleton.get_state())
+        # A sequential backend runs the job in the caller's own context.
+        with authorization_worker_context(state["authorization_bootstrap"]):
+            Singleton.set_state(state)
+            assert ScopedLauncher in Plugins.instance().discover()
+
+
+def test_worker_bootstrap_transports_unsafe_value_per_category(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra._internal.authorization import (
+        LEGACY,
+        UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+        AuthorizationPolicy,
+        _effective_policy,
+        authorization_worker_context,
+    )
+    from hydra.core.plugins import Plugins
+
+    with AuthorizationPolicy(
+        allowed_search_path_entries=UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+    ):
+        payload = pickle.dumps(Plugins._worker_bootstrap())
+    bootstrap = pickle.loads(payload)  # nosec B301: trusted test data
+    with authorization_worker_context(bootstrap):
+        policy = _effective_policy()
+        assert policy.allowed_search_path_entries is UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+        assert policy.plugins is LEGACY
+
+
+def test_in_process_restore_accepts_baseline_plugin_grants(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    class AppLauncher(BasicLauncher):
+        pass
+
+    Singleton._instances.pop(Plugins, None)
+    # Registered outside any scope: an application baseline grant.
+    Plugins.instance().register(AppLauncher)
+    with AuthorizationPolicy(allowed_search_path_entries=[]):
+        state = copy.deepcopy(Singleton.get_state())
+        Singleton.set_state(state)
