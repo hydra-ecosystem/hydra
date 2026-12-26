@@ -1,6 +1,279 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
-from typing import Any
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, NamedTuple
+
+from hydra.errors import HydraException
+
+
+class _UnsafeDisableAuthorizationChecks:
+    """The one value that disables a single category's authorization checks."""
+
+    def __repr__(self) -> str:
+        return "UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
+
+    def __reduce__(self) -> Any:
+        from hydra._internal import execution_policy
+
+        return (execution_policy._get_unsafe_disable_execution_checks, ())
+
+
+class _Legacy:
+    def __repr__(self) -> str:
+        return "LEGACY"
+
+    def __reduce__(self) -> Any:
+        return (_get_legacy, ())
+
+
+def _get_legacy() -> "_Legacy":
+    return LEGACY
+
+
+UNSAFE_DISABLE_AUTHORIZATION_CHECKS = _UnsafeDisableAuthorizationChecks()
+LEGACY = _Legacy()
+
+
+class _Replace:
+    """An immutable grant list that replaces one inherited category."""
+
+    __slots__ = ("grants",)
+    grants: tuple[Any, ...]
+
+    def __init__(self, grants: tuple[Any, ...]) -> None:
+        object.__setattr__(self, "grants", grants)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("replace() values are immutable")
+
+    def __reduce__(self) -> Any:
+        return (_Replace, (self.grants,))
+
+    def __copy__(self) -> "_Replace":
+        return self
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "_Replace":
+        return self
+
+    def __repr__(self) -> str:
+        return f"replace({list(self.grants)!r})"
+
+
+def replace(grants: Iterable[str]) -> _Replace:
+    """Replace one category's inherited grants instead of adding to them."""
+    if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
+        raise TypeError("replace() expects a sequence of grant strings")
+    captured = tuple(grants)
+    for grant in captured:
+        if isinstance(grant, _Replace):
+            raise TypeError("replace() values cannot be nested")
+        if type(grant) is not str:
+            raise TypeError(f"Invalid authorization grant {grant!r}: expected a string")
+    return _Replace(captured)
+
+
+def _release_rejects_legacy() -> bool:
+    from hydra import __version__
+    from hydra.version import _parse_version
+
+    return _parse_version(__version__) >= (1, 5)
+
+
+def _check_legacy_supported(field: str) -> None:
+    if _release_rejects_legacy():
+        raise HydraException(
+            f"LEGACY is not supported for {field} in this Hydra release; "
+            "pass explicit grants or UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
+        )
+
+
+def _normalize_field(field: str, value: Any) -> Any:
+    """Return None (inherit), LEGACY, the unsafe value, a replacement, or grants."""
+    if value is None or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return value
+    if value is LEGACY:
+        _check_legacy_supported(field)
+        return value
+    if field == "execution_whitelist":
+        from hydra._internal.execution_policy import (
+            _validate_execution_whitelist_pattern,
+        )
+
+        if isinstance(value, _Replace):
+            return _Replace(
+                tuple(_validate_execution_whitelist_pattern(p) for p in value.grants)
+            )
+        if isinstance(value, str):
+            return (_validate_execution_whitelist_pattern(value),)
+        if not isinstance(value, Iterable):
+            raise TypeError(f"Invalid {field}: expected a string or sequence")
+        return tuple(_validate_execution_whitelist_pattern(p) for p in value)
+    grants = value.grants if isinstance(value, _Replace) else value
+    if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
+        raise TypeError(f"Invalid {field}: expected a sequence of strings")
+    captured = tuple(grants)
+    for grant in captured:
+        if type(grant) is not str or grant == "":
+            raise TypeError(
+                f"Invalid {field} entry {grant!r}: expected a nonempty string"
+            )
+    return _Replace(captured) if isinstance(value, _Replace) else captured
+
+
+def _combine(inherited: Any, value: Any) -> Any:
+    if value is None:
+        return inherited
+    if value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return value
+    if isinstance(value, _Replace):
+        return value.grants
+    if inherited is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return inherited
+    if inherited is LEGACY:
+        return value
+    return tuple(dict.fromkeys(inherited + value))
+
+
+class _EffectivePolicy(NamedTuple):
+    allowed_search_path_entries: Any
+    plugins: Any
+    execution_whitelist: Any
+    legacy_plugin_discovery: bool | None
+
+
+class _Delta(NamedTuple):
+    allowed_search_path_entries: Any = None
+    plugins: Any = None
+    execution_whitelist: Any = None
+    legacy_plugin_discovery: bool | None = None
+
+
+class _ActivationId:
+    """Payload-free identity of one activation."""
+
+    __slots__ = ()
+
+
+class _Frame(NamedTuple):
+    """Immutable frame value; replace it in the ContextVar to change its payload."""
+
+    identity: _ActivationId
+    delta: _Delta
+
+
+_AUTHORIZATION_FRAMES: ContextVar[tuple[_Frame, ...]] = ContextVar(
+    "hydra_authorization_frames", default=()
+)
+_CONFIG_LOAD_GUARD: ContextVar[int] = ContextVar("hydra_config_load_guard", default=0)
+
+
+def _default_policy() -> _EffectivePolicy:
+    default: Any = () if _release_rejects_legacy() else LEGACY
+    return _EffectivePolicy(default, default, default, None)
+
+
+def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
+    discovery = delta.legacy_plugin_discovery
+    return _EffectivePolicy(
+        allowed_search_path_entries=_combine(
+            policy.allowed_search_path_entries, delta.allowed_search_path_entries
+        ),
+        plugins=_combine(policy.plugins, delta.plugins),
+        execution_whitelist=_combine(
+            policy.execution_whitelist, delta.execution_whitelist
+        ),
+        legacy_plugin_discovery=(
+            policy.legacy_plugin_discovery if discovery is None else discovery
+        ),
+    )
+
+
+def _effective_policy() -> _EffectivePolicy:
+    """Passive read of the policy active in this context."""
+    policy = _default_policy()
+    for frame in _AUTHORIZATION_FRAMES.get():
+        policy = _apply(policy, frame.delta)
+    return policy
+
+
+@contextmanager
+def _config_load_guard() -> Iterator[None]:
+    """Mark Hydra-controlled config loading; grant-making entry is rejected."""
+    token = _CONFIG_LOAD_GUARD.set(_CONFIG_LOAD_GUARD.get() + 1)
+    try:
+        yield
+    finally:
+        _CONFIG_LOAD_GUARD.reset(token)
+
+
+def _reject_in_config_load(action: str) -> None:
+    if _CONFIG_LOAD_GUARD.get():
+        raise HydraException(
+            f"Cannot {action} while Hydra is loading configuration. Configure "
+            "authorization from trusted Python code before composing."
+        )
+
+
+class _Activation:
+    """Push one frame per entry; tokens are per-context, so reuse and nesting work."""
+
+    def __init__(self, delta: _Delta) -> None:
+        self._delta = delta
+        self._tokens: ContextVar[tuple[Any, ...]] = ContextVar(
+            "hydra_authorization_tokens", default=()
+        )
+
+    def __enter__(self) -> Any:
+        _reject_in_config_load("activate an authorization policy")
+        frames = _AUTHORIZATION_FRAMES.get()
+        token = _AUTHORIZATION_FRAMES.set(
+            (*frames, _Frame(_ActivationId(), self._delta))
+        )
+        self._tokens.set((*self._tokens.get(), token))
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        tokens = self._tokens.get()
+        _AUTHORIZATION_FRAMES.reset(tokens[-1])
+        self._tokens.set(tokens[:-1])
+
+
+class AuthorizationPolicy(_Activation):
+    """Immutable authorization delta, usable as a reusable context manager."""
+
+    def __init__(
+        self,
+        *,
+        allowed_search_path_entries: Any = None,
+        plugins: Any = None,
+        execution_whitelist: Any = None,
+        legacy_plugin_discovery: bool | None = None,
+    ) -> None:
+        if (
+            legacy_plugin_discovery is not None
+            and type(legacy_plugin_discovery) is not bool
+        ):
+            raise TypeError("legacy_plugin_discovery must be None or a bool")
+        super().__init__(
+            _Delta(
+                _normalize_field(
+                    "allowed_search_path_entries", allowed_search_path_entries
+                ),
+                _normalize_field("plugins", plugins),
+                _normalize_field("execution_whitelist", execution_whitelist),
+                legacy_plugin_discovery,
+            )
+        )
+
+    def __repr__(self) -> str:
+        fields = ", ".join(
+            f"{name}={value!r}"
+            for name, value in self._delta._asdict().items()
+            if value is not None
+        )
+        return f"AuthorizationPolicy({fields})"
 
 
 class _InitializationFrame:
