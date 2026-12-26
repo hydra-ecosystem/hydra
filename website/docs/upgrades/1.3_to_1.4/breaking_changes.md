@@ -25,6 +25,17 @@ alongside this guide.
   application or a custom `on_job_end` callback if needed. Remove the callback
   from your configuration; it will be removed in Hydra 1.5.
 - Parent traversal in Defaults List config paths is no longer accepted.
+- Filesystem and package config sources now reject reads, lookups and listings
+  outside their selected root, including through symlinks or Windows junctions.
+  Package resources stay within the selected package, including inside archives.
+  Custom resource readers must support rooted traversal without exposing an
+  unestablished filesystem or archive path. Select shared configs as another
+  search-path entry instead of linking outside the root.
+  Listings omit links outside the root; accessing them directly raises an error.
+  Links within the root remain supported. This check assumes a trusted, stable
+  filesystem; it does not protect against concurrent path replacement. Hydra
+  trusts a Python resource reader's implementation; it does not verify where an
+  opaque reader obtains its data.
 - Backslashes in Defaults List config paths are no longer accepted. `/` is the
   only supported config group separator. Paths that used `\` previously
   composed on Windows only, where the operating system resolved the backslash
@@ -236,7 +247,7 @@ Upgrade bundled plugins alongside Hydra. Their current versions require
 
 | Plugin | Dependency changes |
 | --- | --- |
-| Ax Sweeper | Python 3.11–3.14; `ax-platform>=1.2.4,<1.3.0`; `torch>=2.2` |
+| Ax Sweeper | Python 3.11–3.14; `ax-platform>=1.2.4,<1.3.0`; `torch>=2.2,<2.16` |
 | Joblib Launcher | `joblib>=1.5.3` |
 | Nevergrad Sweeper | `nevergrad>=1.0.12` |
 | Optuna Sweeper | `optuna>=4.9.0,<6.0.0` |
