@@ -141,6 +141,8 @@ class _EffectivePolicy(NamedTuple):
     plugins: Any
     execution_whitelist: Any
     legacy_plugin_discovery: bool | None
+    # Trusted Plugins.register() class grants; a plugins replace() clears them.
+    registered_plugins: tuple[Any, ...] = ()
 
 
 class _Delta(NamedTuple):
@@ -161,6 +163,9 @@ class _Frame(NamedTuple):
 
     identity: _ActivationId
     delta: _Delta
+    registrations: tuple[Any, ...] = ()
+    # Only policy scopes receive trusted registrations; execution-only adapters don't.
+    receives_registrations: bool = False
 
 
 _AUTHORIZATION_FRAMES: ContextVar[tuple[_Frame, ...]] = ContextVar(
@@ -187,15 +192,41 @@ def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
         legacy_plugin_discovery=(
             policy.legacy_plugin_discovery if discovery is None else discovery
         ),
+        registered_plugins=(
+            () if isinstance(delta.plugins, _Replace) else policy.registered_plugins
+        ),
     )
 
 
-def _effective_policy() -> _EffectivePolicy:
-    """Passive read of the policy active in this context."""
-    policy = _default_policy()
+def _effective_policy(registered: tuple[Any, ...] = ()) -> _EffectivePolicy:
+    """Passive read of the policy active in this context.
+
+    ``registered`` holds application baseline grants that apply beneath every frame.
+    """
+    policy = _default_policy()._replace(registered_plugins=registered)
     for frame in _AUTHORIZATION_FRAMES.get():
         policy = _apply(policy, frame.delta)
+        if frame.registrations:
+            policy = policy._replace(
+                registered_plugins=policy.registered_plugins + frame.registrations
+            )
     return policy
+
+
+def _grant_in_active_frame(clazz: Any) -> bool:
+    """Grant a trusted registration to the innermost active policy scope, if any."""
+    frames = _AUTHORIZATION_FRAMES.get()
+    for index in reversed(range(len(frames))):
+        frame = frames[index]
+        if frame.receives_registrations:
+            if not any(c is clazz for c in frame.registrations):
+                frame = frame._replace(registrations=(*frame.registrations, clazz))
+                # The frame's entry token still restores the state before it.
+                _AUTHORIZATION_FRAMES.set(
+                    (*frames[:index], frame, *frames[index + 1 :])
+                )
+            return True
+    return False
 
 
 @contextmanager
@@ -219,6 +250,8 @@ def _reject_in_config_load(action: str) -> None:
 class _Activation:
     """Push one frame per entry; tokens are per-context, so reuse and nesting work."""
 
+    _receives_registrations = False
+
     def __init__(self, delta: _Delta) -> None:
         self._delta = delta
         self._tokens: ContextVar[tuple[Any, ...]] = ContextVar(
@@ -228,20 +261,27 @@ class _Activation:
     def __enter__(self) -> Any:
         _reject_in_config_load("activate an authorization policy")
         frames = _AUTHORIZATION_FRAMES.get()
-        token = _AUTHORIZATION_FRAMES.set(
-            (*frames, _Frame(_ActivationId(), self._delta))
-        )
+        frame = _Frame(_ActivationId(), self._delta, (), self._receives_registrations)
+        token = _AUTHORIZATION_FRAMES.set((*frames, frame))
         self._tokens.set((*self._tokens.get(), token))
         return self
 
     def __exit__(self, *args: Any) -> None:
         tokens = self._tokens.get()
+        current = {frame.identity: frame for frame in _AUTHORIZATION_FRAMES.get()}
         _AUTHORIZATION_FRAMES.reset(tokens[-1])
         self._tokens.set(tokens[:-1])
+        # Keep payloads that still-active outer frames received while this one was open.
+        restored = _AUTHORIZATION_FRAMES.get()
+        updated = tuple(current.get(frame.identity, frame) for frame in restored)
+        if updated != restored:
+            _AUTHORIZATION_FRAMES.set(updated)
 
 
 class AuthorizationPolicy(_Activation):
     """Immutable authorization delta, usable as a reusable context manager."""
+
+    _receives_registrations = True
 
     def __init__(
         self,
@@ -309,12 +349,23 @@ class _InitializationFrame:
                         },
                         "class_name_to_class": dict(instance.class_name_to_class),
                         "stats": instance.stats,
-                        "_discovery_complete": instance._discovery_complete,
+                        "_discovery_policy": instance._discovery_policy,
                         "_explicit_plugins": list(instance._explicit_plugins),
+                        "_baseline_grants": list(instance._baseline_grants),
+                        "_selection": dict(instance._selection),
                     }
                 elif isinstance(instance, SourcesRegistry):
                     state = {"types": dict(instance.types)}
             self._snapshots.append((kind, instance, state))
+            # A new session discovers plugins under its own policy; close() restores.
+            if isinstance(instance, Plugins) and instance._discovery_policy is not None:
+                active = _effective_policy()
+                discovered = instance._discovery_policy
+                if (active.plugins, active.legacy_plugin_discovery) != (
+                    discovered.plugins,
+                    discovered.legacy_plugin_discovery,
+                ):
+                    instance._discovery_policy = None
 
     def __enter__(self) -> "_InitializationFrame":
         return self
