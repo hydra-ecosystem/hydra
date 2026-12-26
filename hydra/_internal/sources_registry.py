@@ -29,7 +29,13 @@ class SourcesRegistry(metaclass=Singleton):
             raise ValueError(
                 f"No config source registered for schema {scheme}, supported types : [{supported}]"
             )
-        return self.types[scheme]
+        from hydra.core.plugins import Plugins
+
+        source = self.types[scheme]
+        Plugins.instance()._require_permitted(
+            source, f"Config source scheme '{scheme}'"
+        )
+        return source
 
     @staticmethod
     def instance(*args: Any, **kwargs: Any) -> "SourcesRegistry":
