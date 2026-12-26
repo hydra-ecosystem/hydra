@@ -1095,3 +1095,4 @@
 {"ts": "2026-12-21T05:45:00Z", "kind": "new", "issue": 3644, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3644", "title": "[Bug] Global switch to turn off overlay since they are conflicting with other overlays (RTSS DISCORD etc)"}
 {"ts": "2026-12-22T12:55:35Z", "kind": "new", "issue": 3646, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3646", "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)"}
 {"ts": "2026-12-23T07:08:58Z", "kind": "closed", "issue": 3646, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3646", "title": "Proposal: read-only scout hydra get_class/instantiate example over a hosted MCP server (battle.training)"}
+{"ts": "2026-12-26T03:21:39Z", "kind": "pr", "issue": 3606, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606", "title": "Authorize config search-path entries and plugins", "detail": "linked #3647"}
