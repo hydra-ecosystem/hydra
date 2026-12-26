@@ -1,5 +1,5 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -11,11 +11,21 @@ if TYPE_CHECKING:
     from hydra.core.config_loader import ConfigLoader
 
 
+def _capture_authorization_bootstrap() -> Any:
+    from hydra.core.plugins import Plugins
+
+    return Plugins._worker_bootstrap()
+
+
 @dataclass
 class HydraContext:
     config_loader: "ConfigLoader"
     callbacks: "Callbacks"
     execution_whitelist: Any = None
+    # Trusted policy for launcher workers, captured where the context is created.
+    authorization_bootstrap: Any = field(
+        default_factory=_capture_authorization_bootstrap
+    )
 
 
 class RunMode(Enum):
