@@ -165,7 +165,11 @@ class ConfigStore(metaclass=Singleton):
                 stacklevel=3,
                 category=Hydra15MigrationWarning,
             )
-        cfg = OmegaConf.structured(node)
+        from hydra._internal.authorization import _config_load_guard
+
+        # Conversion runs dataclass default factories; it cannot grant authority.
+        with _config_load_guard():
+            cfg = OmegaConf.structured(node)
         cur[name] = ConfigNode(
             name=name, node=cfg, group=group, package=package, provider=provider
         )
@@ -177,7 +181,10 @@ class ConfigStore(metaclass=Singleton):
         ret = copy.copy(ret)
         assert isinstance(ret, ConfigNode)
         # copy to avoid mutations to config effecting subsequent calls
-        ret.node = copy.deepcopy(ret.node)
+        from hydra._internal.authorization import _config_load_guard
+
+        with _config_load_guard():
+            ret.node = copy.deepcopy(ret.node)
         return ret
 
     def _load(self, config_path: str) -> ConfigNode:
