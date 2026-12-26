@@ -27,6 +27,7 @@ from pytest import (
 
 from hydra import main
 from hydra._internal import execution_policy
+from hydra._internal.authorization import AuthorizationPolicy, replace
 from hydra._internal.execution_policy import (
     UNSAFE_DISABLE_EXECUTION_CHECKS,
     _get_active_execution_whitelist,
@@ -239,6 +240,19 @@ def test_logging_whitelist_allows_custom_factory() -> None:
         configure_log(config)
 
     assert isinstance(logging.getLogger().handlers[0], CustomHandler)
+
+
+def test_logging_uses_shared_authorization_execution_category() -> None:
+    config = _logging_config({"()": "tests.test_logging_config.CustomHandler"})
+    target = "tests.test_logging_config.CustomHandler"
+
+    with AuthorizationPolicy(execution_whitelist=[target]):
+        with AuthorizationPolicy(plugins=replace([])):
+            configure_log(config)
+        assert isinstance(logging.getLogger().handlers[0], CustomHandler)
+        with AuthorizationPolicy(execution_whitelist=replace([])):
+            with raises(ValueError, match="Unable to configure handler"):
+                configure_log(config)
 
 
 def test_logging_rejects_internal_policy_reference() -> None:
