@@ -64,6 +64,57 @@ def register_my_plugin() -> None:
     Plugins.instance().register(MyPlugin)
 ```
 
+## Launcher worker authorization
+
+A launcher that runs jobs in other processes or on other hosts must run each
+job under the caller's authorization policy. Otherwise a worker could discover
+plugins or load config sources that the caller did not authorize.
+
+To support this, a launcher must do three things:
+
+1. Set `supports_authorization_bootstrap = True` on the launcher class.
+2. Send the `HydraContext` it received in `setup()` to the worker with the job.
+   Its `authorization_bootstrap` value holds the caller's policy. Keep it
+   separate from the job config, and pass it unchanged.
+3. In the worker, wrap each job in `authorization_worker_context()`. Enter it
+   before `Singleton.set_state()`, sweep config loading and logging setup:
+
+```python
+from hydra._internal.authorization import authorization_worker_context
+
+
+def execute_job(hydra_context, config, overrides, singleton_state):
+    with authorization_worker_context(hydra_context.authorization_bootstrap):
+        Singleton.set_state(singleton_state)
+        sweep_config = hydra_context.config_loader.load_sweep_config(
+            config, overrides
+        )
+        ...  # run_job(...) as before
+```
+
+`authorization_worker_context()` is internal to Hydra in this release and may
+move. The example launcher plugin does not implement this contract yet.
+
+The context restores the worker's previous policy and Hydra state when the job
+ends, also when it fails. A reused worker therefore starts each job clean.
+`Singleton.set_state()` refuses a restricted state when the context is not
+active.
+
+Hydra refuses a launcher that does not set the flag before it dispatches any
+job. This happens when any authorization category is not `LEGACY`, or when
+`legacy_plugin_discovery=False`. Launchers without support keep working only
+when every category is `LEGACY` and namespace plugin discovery is allowed. The
+flag is a statement by the launcher's own code. Installing or authorizing a
+launcher does not set it.
+
+Launchers that inherit the `LauncherTestSuite` tests get checks for this
+contract. For a launcher that sets the flag, the tests check that jobs run
+under the caller's policy without a namespace scan, and that the caller's state
+is restored. For a launcher that does not set the flag, the tests check that
+Hydra refuses it before dispatch. These tests read the launcher's `_target_`,
+and the sweeper's when the test overrides `hydra/sweeper`, from the config
+registered in Hydra's `ConfigStore`.
+
 ## Getting started
 
 The best way to get started developing a Hydra plugin is to base your new plugin on one of the example plugins:

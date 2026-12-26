@@ -27,13 +27,17 @@ class Singleton(type):
         return {
             "instances": instances,
             "omegaconf_resolvers": deepcopy(BaseContainer._resolvers),
+            "authorization_bootstrap": Plugins._worker_bootstrap(),
         }
 
     @staticmethod
     def set_state(state: Any) -> None:
-        Singleton._instances = state["instances"]
-        # Reinitialize the the Plugin singleton (discover all plugins etc).
+        from hydra._internal.authorization import _check_restored_bootstrap
         from hydra.core.plugins import Plugins
 
-        Plugins.instance()
+        bootstrap = state.get("authorization_bootstrap")
+        _check_restored_bootstrap(bootstrap)
+        Singleton._instances = state["instances"]
+        # Rebuild the Plugins singleton under the installed policy.
+        Plugins.instance()._adopt(bootstrap)
         BaseContainer._resolvers = deepcopy(state["omegaconf_resolvers"])

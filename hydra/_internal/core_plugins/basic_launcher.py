@@ -6,6 +6,7 @@ from typing import Sequence
 
 from omegaconf import DictConfig, open_dict
 
+from hydra._internal.authorization import authorization_worker_context
 from hydra.core.config_store import ConfigStore
 from hydra.core.utils import (
     JobReturn,
@@ -31,6 +32,8 @@ ConfigStore.instance().store(
 
 
 class BasicLauncher(Launcher):
+    supports_authorization_bootstrap = True
+
     def __init__(self) -> None:
         super().__init__()
         self.config: DictConfig | None = None
@@ -69,19 +72,21 @@ class BasicLauncher(Launcher):
             idx = initial_job_idx + idx
             lst = " ".join(filter_overrides(overrides))
             log.info(f"\t#{idx} : {lst}")
-            sweep_config = self.hydra_context.config_loader.load_sweep_config(
-                self.config, list(overrides)
-            )
-            with open_dict(sweep_config):
-                sweep_config.hydra.job.id = str(idx)
-                sweep_config.hydra.job.num = idx
-            ret = run_job(
-                hydra_context=self.hydra_context,
-                task_function=self.task_function,
-                config=sweep_config,
-                job_dir_key="hydra.sweep.dir",
-                job_subdir_key="hydra.sweep.subdir",
-            )
+            bootstrap = self.hydra_context.authorization_bootstrap
+            with authorization_worker_context(bootstrap):
+                sweep_config = self.hydra_context.config_loader.load_sweep_config(
+                    self.config, list(overrides)
+                )
+                with open_dict(sweep_config):
+                    sweep_config.hydra.job.id = str(idx)
+                    sweep_config.hydra.job.num = idx
+                ret = run_job(
+                    hydra_context=self.hydra_context,
+                    task_function=self.task_function,
+                    config=sweep_config,
+                    job_dir_key="hydra.sweep.dir",
+                    job_subdir_key="hydra.sweep.subdir",
+                )
             runs.append(ret)
             configure_log(
                 self.config.hydra.hydra_logging,
