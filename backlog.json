@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-26",
-  "generated_at": "2026-12-26T07:08:15Z",
+  "generated_at": "2026-12-26T08:32:08Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 54,
@@ -94,6 +94,10 @@
         {
           "number": 3647,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3647"
+        },
+        {
+          "number": 3648,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3648"
         }
       ],
       "created": "2026-11-02",
@@ -2991,6 +2995,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-26T08:32:08Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3648"
+    },
+    {
       "ts": "2026-12-26T03:21:39Z",
       "kind": "pr",
       "issue": 3606,
@@ -4642,14 +4654,6 @@
       "issue": 1622,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1622",
       "title": "keyword documentation for config.yaml"
-    },
-    {
-      "ts": "2026-09-29T10:22:34Z",
-      "kind": "pr",
-      "issue": 1622,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1622",
-      "title": "keyword documentation for config.yaml",
-      "detail": "linked #3488"
     }
   ]
 }
