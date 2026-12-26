@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
-from pytest import MonkeyPatch, mark, param, raises, skip
+from pytest import MonkeyPatch, mark, param, raises, skip, warns
 
 from hydra._internal import config_source_path
 from hydra._internal.config_repository import CachingConfigRepository, ConfigRepository
@@ -457,3 +457,231 @@ def test_importlib_resource_checks_do_not_require_exists(monkeypatch: Any) -> No
     assert not config_source.is_group("missing")
     with raises(ConfigLoadError, match="Config not found : missing.yaml"):
         config_source.load_config("missing")
+
+
+def _checked_sources() -> Any:
+    from hydra._internal.authorization import AuthorizationPolicy, replace
+
+    return AuthorizationPolicy(allowed_search_path_entries=replace([]))
+
+
+def _search_path(*paths: str) -> ConfigSearchPathImpl:
+    csp = ConfigSearchPathImpl()
+    for path in paths:
+        csp.append("test", path)
+    return csp
+
+
+@mark.parametrize(
+    "path",
+    [
+        "conf/undeclared",
+        "pkg://tests.never_imported_source_pkg",
+        "structured://tests.never_imported_structured_module",
+        "custom://anything",
+    ],
+)
+def test_undeclared_source_is_refused_before_resolution(
+    monkeypatch: MonkeyPatch, path: str
+) -> None:
+    import sys
+
+    from hydra._internal.sources_registry import SourcesRegistry
+    from hydra.errors import ConfigCompositionException
+
+    resolved: list[str] = []
+    resolve = SourcesRegistry.resolve
+    monkeypatch.setattr(
+        SourcesRegistry,
+        "resolve",
+        lambda self, scheme: resolved.append(scheme) or resolve(self, scheme),
+    )
+    with _checked_sources():
+        with raises(ConfigCompositionException, match="is not authorized"):
+            ConfigRepository(_search_path(path))
+    assert resolved == []
+    assert "tests.never_imported_structured_module" not in sys.modules
+    # LEGACY keeps the old selection behavior for file sources.
+    ConfigRepository(_search_path("conf/undeclared"))
+
+
+def test_source_grants_use_canonical_identity() -> None:
+    from hydra._internal.authorization import (
+        UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+        AuthorizationPolicy,
+        replace,
+    )
+    from hydra.errors import ConfigCompositionException
+
+    granted = AuthorizationPolicy(
+        allowed_search_path_entries=["pkg://hydra/test_utils/configs/"]
+    )
+    with _checked_sources(), granted:
+        ConfigRepository(_search_path("pkg://hydra.test_utils.configs"))
+    unsafe = AuthorizationPolicy(
+        allowed_search_path_entries=UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+    )
+    with _checked_sources():
+        with unsafe:
+            ConfigRepository(_search_path("pkg://hydra.conf.hydra"))
+        with raises(ConfigCompositionException, match="is not authorized"):
+            ConfigRepository(_search_path("pkg://hydra.conf.hydra"))
+        with AuthorizationPolicy(allowed_search_path_entries=replace(["pkg://x"])):
+            with raises(ConfigCompositionException, match="is not authorized"):
+                ConfigRepository(_search_path("pkg://hydra.test_utils.configs"))
+
+
+def test_declaration_marker_binds_its_current_uri() -> None:
+    from hydra._internal.authorization import _DECLARATION, _declare_source
+    from hydra.errors import ConfigCompositionException
+
+    csp = _search_path("pkg://hydra.test_utils.configs")
+    element = csp.get_path()[0]
+    _declare_source(element, "initializer")
+    with _checked_sources():
+        ConfigRepository(copy.deepcopy(csp))
+        element.path = "pkg://hydra.conf"
+        with raises(ConfigCompositionException, match="is not authorized"):
+            ConfigRepository(csp)
+        forged = _search_path("pkg://hydra.conf").get_path()[0]
+        setattr(forged, _DECLARATION, ("pkg://hydra.conf", "initializer"))
+        with raises(ConfigCompositionException, match="is not authorized"):
+            ConfigRepository(_search_path_of(forged))
+
+
+def _search_path_of(element: Any) -> ConfigSearchPathImpl:
+    csp = ConfigSearchPathImpl()
+    csp.get_path().append(element)
+    return csp
+
+
+def test_search_path_hook_declares_its_sources(hydra_restore_singletons: Any) -> None:
+    from hydra._internal.authorization import _config_load_guard
+    from hydra._internal.utils import create_config_search_path_from_sources
+    from hydra.errors import HydraException
+    from hydra.plugins.search_path_plugin import SearchPathPlugin
+
+    class OrgSource(SearchPathPlugin):
+        def manipulate_search_path(self, search_path: Any) -> None:
+            search_path.append("org", "pkg://hydra.test_utils.configs")
+
+    Plugins.instance().register(OrgSource)
+    csp = create_config_search_path_from_sources(["pkg://hydra.conf.hydra"])
+    with _checked_sources():
+        ConfigRepository(csp)
+    with _config_load_guard():
+        with raises(HydraException, match="Cannot declare a config source"):
+            create_config_search_path_from_sources([])
+
+
+def test_config_module_import_cannot_register_plugins(
+    tmp_path: Path, monkeypatch: MonkeyPatch, hydra_restore_singletons: Any
+) -> None:
+    from hydra.errors import HydraException
+
+    (tmp_path / "registers_plugin_cfg.py").write_text(
+        "from hydra.core.plugins import Plugins\n"
+        "from hydra._internal.core_plugins.basic_sweeper import BasicSweeper\n"
+        "class Imported(BasicSweeper):\n    pass\n"
+        "Plugins.instance().register(Imported)\n"
+    )
+    (tmp_path / "stores_config_cfg.py").write_text(
+        "from hydra.core.config_store import ConfigStore\n"
+        "ConfigStore.instance().store(name='stored_by_import', node={'a': 1})\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with warns(UserWarning, match="Error importing registers_plugin_cfg"):
+        with raises(HydraException, match="Cannot register a plugin while Hydra"):
+            ConfigRepository(_search_path("structured://registers_plugin_cfg"))
+    repo = ConfigRepository(_search_path("structured://stores_config_cfg"))
+    assert repo.config_exists("stored_by_import")
+
+
+def test_malformed_declared_source_stays_undeclared() -> None:
+    from hydra._internal.authorization import _declare_source, _is_declared
+
+    element = _search_path("pkg://bad..name").get_path()[0]
+    _declare_source(element, "initializer")
+    assert not _is_declared(element)
+    declared = _search_path("pkg://good").get_path()[0]
+    _declare_source(declared, "initializer")
+    declared.path = "pkg://bad..name"
+    assert not _is_declared(declared)
+
+
+class _ScopedSource(FileConfigSource):
+    @staticmethod
+    def scheme() -> str:
+        return "scoped"
+
+
+def test_each_call_rechecks_custom_source_implementation(
+    tmp_path: Path, hydra_restore_singletons: Any
+) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy, replace
+    from hydra._internal.utils import create_config_search_path_from_sources
+    from hydra.errors import HydraException
+
+    Plugins.instance().register(_ScopedSource)
+    repo = ConfigRepository(
+        create_config_search_path_from_sources([f"scoped://{tmp_path}"])
+    )
+    CachingConfigRepository(repo)
+    with AuthorizationPolicy(plugins=replace([])):
+        with raises(HydraException, match="Config source _ScopedSource"):
+            CachingConfigRepository(repo)
+
+
+def test_declarations_are_refused_during_config_load_without_hooks(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra._internal.authorization import _config_load_guard, _declare_source
+    from hydra.errors import HydraException
+
+    element = _search_path("pkg://hydra.conf").get_path()[0]
+    with _config_load_guard():
+        with raises(HydraException, match="Cannot declare a config source"):
+            _declare_source(element, "call")
+
+
+def test_granted_file_spelling_must_resolve_to_its_key(
+    tmp_path: Path, hydra_restore_singletons: Any
+) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy, replace
+    from hydra.errors import ConfigCompositionException
+
+    Plugins.instance()  # registers the core config sources
+
+    trusted = tmp_path / "trusted"
+    outside = tmp_path / "outside" / "child"
+    trusted.mkdir()
+    outside.mkdir(parents=True)
+    try:
+        (trusted / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        skip("symlinks are unavailable")
+    granted = AuthorizationPolicy(allowed_search_path_entries=replace([str(trusted)]))
+    with granted:
+        ConfigRepository(_search_path(str(trusted)))
+        with raises(ConfigCompositionException, match="resolves outside"):
+            ConfigRepository(_search_path(f"{trusted}/link/.."))
+
+
+class _RegistersOnCopy(_ScopedSource):
+    def __deepcopy__(self, memo: Any) -> Any:
+        Plugins.instance().register(_ScopedSource)
+        return self
+
+
+def test_caching_repository_copies_sources_under_the_guard(
+    tmp_path: Path, hydra_restore_singletons: Any
+) -> None:
+    from hydra._internal.utils import create_config_search_path_from_sources
+    from hydra.errors import HydraException
+
+    Plugins.instance().register(_RegistersOnCopy)
+    repo = ConfigRepository(
+        create_config_search_path_from_sources([f"scoped://{tmp_path}"])
+    )
+    with raises(HydraException, match="Cannot register a plugin while Hydra"):
+        CachingConfigRepository(repo)

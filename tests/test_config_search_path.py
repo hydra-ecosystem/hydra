@@ -1,6 +1,7 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import os
 from os.path import realpath
+from typing import Any
 
 from pytest import mark
 
@@ -179,3 +180,97 @@ def test_compute_search_path_dir(
 ) -> None:
     res = compute_search_path_dir(calling_file, calling_module, config_path)
     assert res == expected
+
+
+@mark.parametrize(
+    "spelling, equivalent",
+    [
+        ("conf/../conf", "conf"),
+        ("file://conf", "conf"),
+        ("pkg://a/b/", "pkg://a.b"),
+        ("pkg://a.b.", "pkg://a.b"),
+        ("structured://", "structured://"),
+        ("custom://Body", "custom://Body"),
+    ],
+)
+def test_source_key_normalizes_equivalent_spellings(
+    spelling: str, equivalent: str
+) -> None:
+    from hydra._internal.authorization import _source_key
+
+    assert _source_key(spelling) == _source_key(equivalent)
+
+
+@mark.parametrize("path", ["bad\0path", "pkg://a..b", "pkg://.a"])
+def test_source_key_rejects_malformed_sources(path: str) -> None:
+    from pytest import raises
+
+    from hydra._internal.authorization import _source_key
+    from hydra.errors import ConfigCompositionException
+
+    with raises(ConfigCompositionException, match="Invalid config source"):
+        _source_key(path)
+
+
+def test_source_key_keeps_case_and_distinct_custom_bodies() -> None:
+    from hydra._internal.authorization import _source_key
+
+    assert _source_key("custom://Body") != _source_key("custom://body")
+    assert _source_key("structured://a") != _source_key("structured://")
+
+
+def test_source_key_rejects_windows_drive_relative_paths(monkeypatch: Any) -> None:
+    from pytest import raises
+
+    from hydra._internal import authorization
+    from hydra.errors import ConfigCompositionException
+
+    monkeypatch.setattr(authorization.os, "name", "nt")
+    with raises(ConfigCompositionException, match="Invalid config source"):
+        authorization._source_key("C:conf")
+    authorization._source_key("C:/conf")
+
+
+def test_config_dir_is_a_trusted_cli_selection(tmp_path: Any) -> None:
+    from hydra.test_utils.test_utils import run_python_script
+
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf" / "config.yaml").write_text("x: 1\n")
+    app = tmp_path / "app.py"
+    app.write_text(
+        "import hydra\n"
+        "from hydra._internal.authorization import AuthorizationPolicy, replace\n"
+        "@hydra.main(config_path=None, config_name='config')\n"
+        "def main(cfg):\n    print('x=', cfg.x)\n"
+        "with AuthorizationPolicy(allowed_search_path_entries=replace([])):\n"
+        "    main()\n"
+    )
+    out, _ = run_python_script(
+        [
+            str(app),
+            f"--config-dir={tmp_path / 'conf'}",
+            "hydra.run.dir=" + str(tmp_path),
+        ]
+    )
+    assert "x= 1" in out
+
+
+def test_source_grants_are_canonical_at_capture(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    from pytest import raises
+
+    from hydra._internal import authorization
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.errors import ConfigCompositionException
+
+    monkeypatch.chdir(tmp_path)
+    policy = AuthorizationPolicy(allowed_search_path_entries=["conf"])
+    monkeypatch.chdir("/")
+    with policy:
+        granted = authorization._effective_policy().allowed_search_path_entries
+    assert granted == (authorization._source_key(str(tmp_path / "conf")),)
+    with raises(ConfigCompositionException, match="Invalid config source"):
+        AuthorizationPolicy(allowed_search_path_entries=["pkg://a..b"])
+    with raises(ConfigCompositionException, match="Invalid config source"):
+        authorization._source_key("structured://a..b")
