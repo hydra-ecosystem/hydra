@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
+import os
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, NamedTuple
 
-from hydra.errors import HydraException
+from hydra.errors import ConfigCompositionException, HydraException
 
 
 class _UnsafeDisableAuthorizationChecks:
@@ -119,6 +120,9 @@ def _normalize_field(field: str, value: Any) -> Any:
             raise TypeError(
                 f"Invalid {field} entry {grant!r}: expected a nonempty string"
             )
+    if field == "allowed_search_path_entries":
+        # Canonical keys anchored at capture; malformed grants fail here.
+        captured = tuple(_source_key(grant) for grant in captured)
     return _Replace(captured) if isinstance(value, _Replace) else captured
 
 
@@ -314,6 +318,88 @@ class AuthorizationPolicy(_Activation):
             if value is not None
         )
         return f"AuthorizationPolicy({fields})"
+
+
+def _source_key(path: str) -> str:
+    """Canonical source URI from its spelling alone; never imports or reads it."""
+    if "\0" in path:
+        raise ConfigCompositionException(f"Invalid config source {path!r}")
+    scheme, sep, body = path.partition("://")
+    if not sep:
+        scheme, body = "file", path
+    if scheme == "file":
+        if (
+            os.name == "nt"
+            and len(body) > 1
+            and body[1] == ":"
+            and body[2:3] not in ("\\", "/")
+        ):
+            raise ConfigCompositionException(f"Invalid config source {path!r}")
+        return "file://" + os.path.normcase(os.path.abspath(body))
+    if scheme in ("pkg", "structured"):
+        module = body.replace("/", ".").rstrip(".") if scheme == "pkg" else body
+        if module and not all(module.split(".")):
+            raise ConfigCompositionException(f"Invalid config source {path!r}")
+        return f"{scheme}://{module}"
+    return f"{scheme}://{body}"
+
+
+class _Declaration(NamedTuple):
+    """Private trusted-declaration marker attached to a search-path element."""
+
+    uri: str
+    kind: str
+
+
+# Marks an override parsed from the real invocation (CLI or Compose arguments).
+_INVOCATION_OVERRIDE = object()
+_INVOCATION_MARKER = "_hydra_invocation"
+_DECLARATION = "_hydra_source_declaration"
+
+
+def _declare_source(element: Any, kind: str) -> None:
+    """Record a trusted declaration for the element's current URI (internal use)."""
+    _reject_in_config_load("declare a config source")
+    try:
+        uri = _source_key(element.path)
+    except ConfigCompositionException:
+        return  # A malformed spelling stays undeclared; the gate reports it.
+    setattr(element, _DECLARATION, _Declaration(uri, kind))
+
+
+def _declare_hook_changes(elements: Iterable[Any]) -> None:
+    """Declare entries an authorized search-path hook added or changed."""
+    _reject_in_config_load("declare a config source")
+    for element in elements:
+        if not _is_declared(element):
+            _declare_source(element, "hook")
+
+
+def _is_declared(element: Any) -> bool:
+    marker = getattr(element, _DECLARATION, None)
+    if type(marker) is not _Declaration:
+        return False
+    try:
+        return marker.uri == _source_key(element.path)
+    except ConfigCompositionException:
+        return False
+
+
+def _authorize_source(element: Any) -> None:
+    """Refuse an undeclared source the current policy does not grant."""
+    if _is_declared(element):
+        return
+    granted = _effective_policy().allowed_search_path_entries
+    if granted is LEGACY or granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return
+    if _source_key(element.path) in granted:
+        return
+    raise ConfigCompositionException(
+        f"Config source '{element.path}' (provider={element.provider}) is not "
+        "authorized. Declare it from trusted code, select it with a command-line "
+        "or Compose override, or add it to "
+        "AuthorizationPolicy(allowed_search_path_entries=[...])."
+    )
 
 
 class _InitializationFrame:
