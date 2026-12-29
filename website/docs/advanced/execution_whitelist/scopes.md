@@ -8,6 +8,12 @@ Use `hydra.utils.execution_whitelist()` when trusted code calls `instantiate()`
 indirectly, when several `instantiate()` calls share a whitelist, or when
 Python logging configured by Hydra needs the same policy.
 
+The execution whitelist is the `execution_whitelist` field of an
+[authorization policy](../authorization.md). You can pass it with the other
+fields, for example `@hydra.main(authorization=AuthorizationPolicy(execution_whitelist=[...]))`.
+Do not combine that with the `execution_whitelist` argument of `@hydra.main()`;
+Hydra raises `TypeError`.
+
 ## Direct calls
 
 For one direct `instantiate()` call, pass the expected targets from trusted
@@ -75,6 +81,15 @@ model = instantiate(
 An additive inner context does not reinstate checks if an outer context uses
 `UNSAFE_DISABLE_EXECUTION_CHECKS`. Use `reset=True` with an explicit whitelist
 to restore enforcement for the inner operation.
+
+:::
+
+:::note
+
+A function-style `initialize()` call inside an `execution_whitelist()` block
+captures the active whitelist for its session. The whitelist then stays active
+after the block ends, until `GlobalHydra.instance().clear()`. See
+[Authorization](../authorization.md#where-to-pass-a-policy).
 
 :::
 
@@ -176,9 +191,12 @@ owned by their applications.
 
 ## Async tasks and application-created threads
 
-The whitelist context is isolated between overlapping async tasks. It is not
-guaranteed to propagate into threads created by application code. Re-establish
-it at the worker boundary from a trusted Python constant:
+A policy passed to `@hydra.main()` or captured by an initializer also applies in
+threads that the application starts during that invocation or session.
+
+A `with execution_whitelist()` context is isolated between overlapping async
+tasks. It is not guaranteed to propagate into threads created by application
+code. Re-establish it at the worker boundary from a trusted Python constant:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor

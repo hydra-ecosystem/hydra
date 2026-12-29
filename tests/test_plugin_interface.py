@@ -5,7 +5,10 @@ import sys
 import types
 import warnings
 from abc import ABCMeta
+from contextvars import Context
 from importlib.metadata import EntryPoint, entry_points
+from pathlib import Path
+from threading import Thread
 from typing import Any, Sequence
 
 from omegaconf import DictConfig, OmegaConf
@@ -20,6 +23,7 @@ from hydra._internal.authorization import (
 )
 from hydra._internal.core_plugins.file_config_source import FileConfigSource
 from hydra._internal.sources_registry import SourcesRegistry
+from hydra.core import plugins as plugins_module
 from hydra.core.config_search_path import ConfigSearchPath
 from hydra.core.config_store import ConfigStore
 from hydra.core.plugins import Plugins, _warn_unenumerable_editable_namespace
@@ -747,6 +751,257 @@ def test_baseline_registration_yields_to_replace(loads: list[str]) -> None:
         assert ExternalSweeper in plugins.discover(Sweeper)
         with AuthorizationPolicy(plugins=replace([])):
             assert ExternalSweeper not in plugins.discover(Sweeper)
+
+
+def test_session_keeps_registrations_cleared_by_replace(loads: list[str]) -> None:
+    from hydra import initialize
+
+    plugins = Plugins.instance()
+    cleared = AuthorizationPolicy(plugins=replace([]))
+
+    def permitted() -> bool:
+        return ExternalSweeper in plugins.discover(Sweeper)
+
+    with AuthorizationPolicy():
+        plugins.register(ExternalSweeper)
+        with cleared, initialize():
+            assert not permitted()
+    plugins.register(ExternalSweeper)
+    with cleared, initialize():
+        assert not permitted()
+    with initialize(authorization=cleared):
+        assert not permitted()
+        # Registering again inside the session is a new trusted grant.
+        plugins.register(ExternalSweeper)
+        assert permitted()
+    with cleared:
+        assert not permitted()
+
+
+def test_session_registration_does_not_outlive_the_session(loads: list[str]) -> None:
+    from hydra import initialize
+
+    plugins = Plugins.instance()
+    with AuthorizationPolicy(plugins=[]):
+        with initialize():
+            plugins.register(ExternalSweeper)
+            assert ExternalSweeper in plugins.discover(Sweeper)
+        assert authorization._effective_policy().registered_plugins == ()
+        assert plugins._baseline_grants == []
+
+
+_REGISTERING_PLUGIN = """
+from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+from hydra.core.plugins import Plugins
+
+class Selected(BasicLauncher): pass
+class Registered(BasicLauncher): pass
+
+Plugins.instance().register(Registered)
+"""
+
+
+def test_every_session_gets_classes_registered_by_plugin_import(
+    loads: list[str], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    from hydra import initialize
+
+    (tmp_path / "registering_plugin.py").write_text(
+        _REGISTERING_PLUGIN, encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _install(monkeypatch, _entry("reg", "Selected", module="registering_plugin"))
+
+    def names() -> set[str]:
+        return {c.__name__ for c in Plugins.instance().discover(Launcher)}
+
+    for _ in range(2):
+        with initialize(authorization=AuthorizationPolicy(plugins=["reg"])):
+            assert {"Selected", "Registered"} <= names()
+        with initialize(authorization=AuthorizationPolicy(plugins=[])):
+            assert not {"Selected", "Registered"} & names()
+
+
+@mark.parametrize("session_first", [False, True])
+def test_classes_registered_by_legacy_discovery_are_not_granted(
+    loads: list[str], monkeypatch: MonkeyPatch, tmp_path: Path, session_first: bool
+) -> None:
+    from hydra import initialize
+
+    # A module name per case: Python must run each import once.
+    module = f"legacy_registering_plugin_{session_first}"
+    (tmp_path / f"{module}.py").write_text(_REGISTERING_PLUGIN, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _install(monkeypatch, _entry("reg", "Selected", module=module))
+
+    def names() -> set[str]:
+        return {c.__name__ for c in Plugins.instance().discover(Launcher)}
+
+    if session_first:
+        with initialize():
+            assert {"Selected", "Registered"} <= names()
+    assert {"Selected", "Registered"} <= names()
+    checked = AuthorizationPolicy(plugins=[])
+    with checked:
+        assert not {"Selected", "Registered"} & names()
+    with initialize(authorization=checked):
+        assert not {"Selected", "Registered"} & names()
+    with initialize(authorization=AuthorizationPolicy(plugins=["reg"])):
+        assert {"Selected", "Registered"} <= names()
+
+
+@mark.parametrize(
+    "scope",
+    [
+        "AuthorizationPolicy(plugins=[])",
+        "AuthorizationPolicy(plugins=LEGACY)",
+        "initialize()",
+    ],
+)
+def test_import_registration_in_a_nested_scope_ends_with_it(
+    loads: list[str], monkeypatch: MonkeyPatch, tmp_path: Path, scope: str
+) -> None:
+    from hydra import initialize
+
+    module = f"scoped_registering_plugin_{len(scope)}"
+    (tmp_path / f"{module}.py").write_text(
+        "from hydra import initialize\n"
+        "from hydra.authorization import LEGACY, AuthorizationPolicy\n"
+        + _REGISTERING_PLUGIN.replace(
+            "Plugins.instance()",
+            f"with {scope}: Plugins.instance()",
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _install(monkeypatch, _entry("reg", "Selected", module=module))
+    for _ in range(2):
+        with initialize(authorization=AuthorizationPolicy(plugins=["reg"])):
+            names = {c.__name__ for c in Plugins.instance().discover(Launcher)}
+            assert "Selected" in names and "Registered" not in names
+
+
+def test_registration_in_another_thread_is_not_credited_to_an_import(
+    loads: list[str], monkeypatch: MonkeyPatch
+) -> None:
+    plugins = Plugins.instance()
+    monkeypatch.setattr("hydra.core.plugins._IMPORT_REGISTRATIONS", {})
+
+    def load() -> None:
+        # The application registers a plugin while this import is in progress.
+        thread = Thread(target=lambda: Context().run(plugins.register, ExternalSweeper))
+        thread.start()
+        thread.join()
+
+    plugins._import_plugin_module("importing", load)
+    assert plugins_module._IMPORT_REGISTRATIONS == {}
+    assert plugins._baseline_grants == [ExternalSweeper]
+
+
+def test_failed_plugin_import_registers_nothing_later(
+    loads: list[str], monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    from hydra import initialize
+
+    source = tmp_path / "retried_plugin.py"
+    source.write_text(_REGISTERING_PLUGIN + "raise ImportError\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    _install(monkeypatch, _entry("reg", "Selected", module="retried_plugin"))
+    policy = AuthorizationPolicy(plugins=["reg"])
+    with raises(HydraException, match="Error loading Hydra plugin"):
+        initialize(authorization=policy)
+    source.write_text(_REGISTERING_PLUGIN, encoding="utf-8")
+    importlib.invalidate_caches()
+    with initialize(authorization=policy):
+        names = [c.__name__ for c in Plugins.instance().discover(Launcher)]
+    assert names.count("Registered") == 1
+
+
+def test_nested_session_restores_shown_legacy_warnings(
+    loads: list[str], monkeypatch: MonkeyPatch
+) -> None:
+    from hydra import initialize
+
+    _install(monkeypatch)
+
+    def warned(field: str) -> bool:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            authorization._warn_legacy(field, "Loading")
+        return bool(caught)
+
+    outer = authorization._InitializationFrame(closes_on_clear=False)
+    with outer:
+        assert warned("plugins")
+        with initialize():
+            assert warned("allowed_search_path_entries")
+        assert not warned("plugins")
+        assert warned("allowed_search_path_entries")
+    outer.close()
+
+
+def test_selected_entry_point_with_extras_is_not_reported_as_skipped(
+    loads: list[str], monkeypatch: MonkeyPatch
+) -> None:
+    _install(
+        monkeypatch,
+        EntryPoint("ext", f"{HERE}:ExternalLauncher [feature]", "hydra.plugins"),
+    )
+    with AuthorizationPolicy(plugins=[f"{HERE}:ExternalLauncher"]):
+        assert Plugins.instance()._unauthorized_entry_points() == []
+
+
+def test_legacy_warning_raised_as_error_is_raised_again() -> None:
+    authorization._start_invocation()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for _ in range(2):
+            with raises(authorization.AuthorizationLegacyWarning):
+                authorization._warn_legacy("plugins", "Loading")
+
+
+def test_missing_config_names_unauthorized_plugins(
+    loads: list[str], monkeypatch: MonkeyPatch
+) -> None:
+    from hydra import compose, initialize
+    from hydra.errors import MissingConfigException
+
+    _install(monkeypatch, _entry("ext", "ExternalLauncher"))
+    with initialize(authorization=AuthorizationPolicy(plugins=[])):
+        with raises(MissingConfigException) as exc_info:
+            compose(overrides=["hydra/launcher=external"])
+    message = str(exc_info.value)
+    assert "Installed plugins skipped as unauthorized: ext" in message
+    assert "--authorize-plugin" in message
+    assert loads == []
+
+
+@mark.parametrize(
+    ("plugins", "warned"),
+    [(LEGACY, True), (UNSAFE_DISABLE_AUTHORIZATION_CHECKS, False)],
+)
+def test_only_legacy_namespace_scan_warns(
+    loads: list[str], monkeypatch: MonkeyPatch, plugins: Any, warned: bool
+) -> None:
+    scanned_when_warned: list[bool] = []
+
+    def showwarning(message: Any, category: Any, *args: Any, **kwargs: Any) -> None:
+        if category is authorization.AuthorizationLegacyWarning:
+            scanned_when_warned.append("scan hydra_plugins" in loads)
+
+    _install(monkeypatch)
+    monkeypatch.setattr(
+        "hydra.core.plugins.importlib.util.find_spec", lambda name: object()
+    )
+    authorization._start_invocation()
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        monkeypatch.setattr(warnings, "showwarning", showwarning)
+        with AuthorizationPolicy(plugins=plugins, legacy_plugin_discovery=True):
+            Plugins.instance().discover()
+    assert "scan hydra_plugins" in loads
+    assert scanned_when_warned == ([False] if warned else [])
 
 
 def test_registration_cannot_grant_during_config_load(loads: list[str]) -> None:

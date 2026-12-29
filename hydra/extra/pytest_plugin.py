@@ -15,9 +15,29 @@ def hydra_restore_singletons() -> Generator[None, None, None]:
     """
     Restore singletons state after the function returns
     """
+    from hydra._internal.authorization import (
+        _restore_singletons,
+        _snapshot_singletons,
+    )
+    from hydra.core.global_hydra import GlobalHydra
+    from hydra.core.plugins import Plugins
+
     state = copy.deepcopy(Singleton.get_state())
+    session = GlobalHydra.instance()._initialization_frame
+    if session is None:
+        yield
+        Singleton.set_state(state)
+        return
+    # An outer fixture owns this session: the test must not end it by clearing
+    # GlobalHydra, and restoring puts it back instead of treating it as a worker's.
+    state["authorization_bootstrap"] = None
+    plugins = _snapshot_singletons(Plugins)
+    closes_on_clear, session.closes_on_clear = session.closes_on_clear, False
     yield
+    session.closes_on_clear = closes_on_clear
     Singleton.set_state(state)
+    _restore_singletons(plugins)
+    GlobalHydra.instance()._initialization_frame = session
 
 
 @fixture(scope="function")
