@@ -2,7 +2,7 @@
 
 # Source of truth for Hydra's version
 __version__ = "1.4.0rc4"
-from hydra import utils
+from hydra import authorization, utils
 from hydra.errors import MissingConfigException
 from hydra.main import main
 from hydra.types import TaskFunction
@@ -17,6 +17,7 @@ from .initialize import (
 
 __all__ = [
     "__version__",
+    "authorization",
     "MissingConfigException",
     "main",
     "utils",
