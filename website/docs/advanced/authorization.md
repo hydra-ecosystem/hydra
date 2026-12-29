@@ -1,0 +1,215 @@
+---
+id: authorization
+title: Authorization
+sidebar_label: Authorization
+---
+
+Hydra configs can ask Hydra to read more config sources, load plugins and call
+Python targets. Authorization decides which of these requests Hydra honors. A
+config file, an interpolated value or an environment value can only request
+something. Permission comes from trusted Python code or, for config sources and
+plugins, from the command line.
+
+Hydra trusts the person who runs the command. `--config-dir`, a literal
+`hydra.searchpath=[...]` override and `--authorize-plugin` permit what they name,
+also when Python code passes a checked policy. Do not build these arguments from
+untrusted input. The command line cannot extend the execution whitelist.
+
+Authorization has three independent categories:
+
+| Category | Controls | Policy field |
+| --- | --- | --- |
+| Config sources | Directories and packages that config can add to the search path | `allowed_search_path_entries` |
+| Plugins | Installed plugins Hydra may import and use | `plugins` |
+| Execution | Python targets that `instantiate()` and logging configuration may call | `execution_whitelist` |
+
+Permitting one category does not permit another. A config-source grant does not
+let a config call a Python target, and disabling plugin checks does not
+authorize logging handlers.
+
+## The policy API
+
+```python
+from hydra.authorization import (
+    LEGACY,
+    UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+    AuthorizationPolicy,
+    replace,
+)
+
+policy = AuthorizationPolicy(
+    allowed_search_path_entries=["pkg://my_app.extra_conf", "/opt/shared/conf"],
+    plugins=["joblib"],
+    execution_whitelist=["my_app.models.*"],
+)
+```
+
+Each field accepts:
+
+- `None` (the default): inherit the value from the surrounding policy.
+- A list of grants. Lists add to the inherited grants. A list also turns on
+  checks for a category that is `LEGACY`. `[]` adds nothing; it does not clear
+  inherited grants. A list does not turn checks back on when the surrounding
+  policy is `UNSAFE_DISABLE_AUTHORIZATION_CHECKS`; use `replace()` for that.
+- `replace([...])`: replace the inherited value for that category only, including
+  `LEGACY` and the unsafe value. `replace([])` permits nothing.
+- `LEGACY`: keep the pre-authorization behavior (Hydra 1.4 only).
+- `UNSAFE_DISABLE_AUTHORIZATION_CHECKS`: disable the checks of that category
+  only. Use it only for trusted configs.
+
+`legacy_plugin_discovery` controls the deprecated scan of the `hydra_plugins`
+namespace. `None` scans only when `plugins` is `LEGACY`. `False` never scans.
+`True` requires `plugins` to be `LEGACY` or the unsafe value.
+
+A policy is a context manager. Policies nest; leaving a policy restores the
+previous one.
+
+```python
+with AuthorizationPolicy(plugins=["joblib"]):
+    ...
+```
+
+## Where to pass a policy
+
+`@hydra.main()`, every initializer and `compose()` accept a keyword-only
+`authorization` argument:
+
+```python
+@hydra.main(
+    config_path="conf",
+    config_name="config",
+    authorization=AuthorizationPolicy(allowed_search_path_entries=[]),
+)
+def app(cfg): ...
+```
+
+- `@hydra.main(authorization=...)` applies to the whole invocation, including
+  multirun jobs, logging and threads that the application starts. Do not also
+  pass the older `execution_whitelist` argument; put the whitelist in the policy
+  instead.
+- Calling the decorated function with a config, `app(cfg)`, runs the task directly
+  and does not start an invocation. The policy then applies only to the calling
+  thread. [Enter the policy again](execution_whitelist/scopes.md#async-tasks-and-application-created-threads)
+  in each thread that needs it.
+- `initialize(authorization=...)` applies to the initialization session. A
+  global `initialize()` keeps the policy until `GlobalHydra.instance().clear()`.
+- `compose(authorization=...)` applies to that call only, on top of the session
+  policy and any surrounding policy.
+
+:::warning
+
+An initialization session captures the whole policy that is active when it
+starts, not only its own `authorization` argument. If you call `initialize()`
+as a function inside a `with AuthorizationPolicy(...)` or
+`with execution_whitelist(...)` block, the captured policy stays active after
+the block ends, until `GlobalHydra.instance().clear()`. This includes unsafe
+values. Use `with initialize(...)` to limit the session.
+
+:::
+
+## Config sources
+
+Hydra always permits the sources that trusted code or the command line declares:
+
+- the `config_path` and `config_search_path` of `@hydra.main()` or an
+  initializer, and the source of `initialize_config_dir()` or
+  `initialize_config_module()`;
+- `--config-dir` on the command line;
+- a literal `hydra.searchpath=[...]` override on the command line or in a
+  `compose()` call. It applies to that invocation or call only;
+- entries that an installed `SearchPathPlugin` adds.
+
+A `hydra.searchpath` list in a config file, an interpolated value, an override
+alias, or a value saved for a rerun only requests a source. Under a checked
+policy, Hydra refuses a requested source unless `allowed_search_path_entries`
+grants it:
+
+```python
+policy = AuthorizationPolicy(
+    allowed_search_path_entries=["pkg://shared_configs", "/opt/team/conf"]
+)
+```
+
+Grants name exact locations. File paths are absolute or relative to the current
+directory when the policy is created. Hydra refuses a source before it reads or
+imports anything from it.
+
+Evaluate a source before you grant it. Do not copy every source that an
+untrusted config requests into your policy. A `pkg://` source imports its
+package, including the package's parent packages, and runs their normal Python
+initialization.
+
+### Additional initial sources
+
+`@hydra.main()` and `initialize()` accept `config_search_path`, an ordered list
+of sources searched after `config_path`; the first match wins, except between
+`structured://` sources as described below:
+
+```python
+@hydra.main(
+    config_path="conf",
+    config_name="config",
+    config_search_path=["caller://shared_conf", "pkg://my_framework.conf"],
+)
+def app(cfg): ...
+```
+
+Entries are absolute `file://` directories, `pkg://` packages,
+`structured://module` modules that register configs, or `caller://` paths
+relative to the declaring file or caller. All `structured://` sources read the
+same `ConfigStore`. If several modules register the same name, the last
+registration wins, whatever the source order.
+
+## Plugins
+
+Select plugins by installed entry-point name or by `module:attribute`:
+
+```python
+AuthorizationPolicy(plugins=["joblib", "my_pkg.plugins:MyLauncher"])
+```
+
+On the command line, `--authorize-plugin` adds selections. Repeat it or pass a
+comma-separated list:
+
+```shell
+python my_app.py --authorize-plugin joblib --authorize-plugin a,b -m ...
+```
+
+Under a checked plugin policy, Hydra imports only the selected plugins, and only
+after it checks them. In Hydra 1.4 the default is `LEGACY`, which loads every
+installed plugin. Restricting only config sources or execution does not restrict
+plugins; also pass `plugins=[]` or the plugins you need. If a surrounding policy
+may be unsafe, pass `plugins=replace([...])`.
+Plugins registered with `Plugins.instance().register()` from trusted code are
+permitted within the active policy, until the session or `@hydra.main()`
+invocation that registered them ends. A `compose()` call can use or narrow the
+plugins of its initialization session. It cannot select plugins that the
+session did not discover; initialize Hydra with that policy instead.
+
+## Launchers and workers
+
+Launchers that run jobs in other processes install the caller's policy in each
+worker. Under any non-`LEGACY` category, including an execution whitelist alone,
+or with `legacy_plugin_discovery=False`, Hydra refuses a launcher that does not
+support this before it starts any job. The Basic, Joblib and Submitit launchers
+support it. See
+[Launcher worker authorization](plugins/develop.md#launcher-worker-authorization).
+
+## Hydra 1.4 and 1.5
+
+In Hydra 1.4 every category defaults to `LEGACY`, which keeps the old
+behavior. When `LEGACY` allows a config source or a plugin that a checked policy
+would refuse, Hydra emits one `AuthorizationLegacyWarning` (a `FutureWarning`)
+per category in each invocation and worker. The execution category keeps its
+existing [execution whitelist](execution_whitelist.md) warnings. Add explicit
+grants to opt into checks now.
+
+In Hydra 1.5 every category defaults to an empty list, and `LEGACY` is rejected.
+The unsafe value remains available in every category.
+
+## Execution
+
+The `execution_whitelist` field is the same policy that the
+[execution whitelist](execution_whitelist.md) documents. The
+`hydra.utils.execution_whitelist()` context and the `execution_whitelist`
+argument of `@hydra.main()` keep working.
