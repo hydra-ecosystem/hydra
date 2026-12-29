@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
 import os
+import warnings
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Any, NamedTuple
 
@@ -202,13 +203,59 @@ def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
     )
 
 
+class _Session(NamedTuple):
+    """Policy an initializer captured, and what it already accounts for."""
+
+    policy: _EffectivePolicy
+    consumed: frozenset[_ActivationId]
+    # Number of baseline grants resolved into the policy; later ones add to it.
+    baseline: int
+
+
+def _current_session() -> _Session | None:
+    """The session of the initializing or initialized GlobalHydra, if any."""
+    from hydra.core.global_hydra import GlobalHydra
+    from hydra.core.singleton import Singleton
+
+    global_hydra = Singleton._instances.get(GlobalHydra)
+    frame = getattr(global_hydra, "_initialization_frame", None)
+    return frame.session if isinstance(frame, _InitializationFrame) else None
+
+
+def _baseline_grants() -> tuple[Any, ...]:
+    """Trusted registrations made outside any scope, without creating Plugins."""
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    plugins = Singleton._instances.get(Plugins)
+    return tuple(plugins._baseline_grants) if isinstance(plugins, Plugins) else ()
+
+
 def _effective_policy(registered: tuple[Any, ...] = ()) -> _EffectivePolicy:
     """Passive read of the policy active in this context.
 
     ``registered`` holds application baseline grants that apply beneath every frame.
+    An initialization session supplies the base; the frames and baseline grants it
+    captured are already resolved in it and never apply again.
     """
-    policy = _default_policy()._replace(registered_plugins=registered)
+    return _resolve_policy(registered, _current_session())
+
+
+def _resolve_policy(
+    registered: tuple[Any, ...], session: _Session | None
+) -> _EffectivePolicy:
+    if session is None:
+        policy = _default_policy()._replace(registered_plugins=registered)
+        consumed: frozenset[_ActivationId] = frozenset()
+    else:
+        policy = session.policy._replace(
+            registered_plugins=session.policy.registered_plugins
+            + registered[session.baseline :]
+        )
+        consumed = session.consumed
     for frame in _AUTHORIZATION_FRAMES.get():
+        if frame.identity in consumed:
+            continue
         policy = _apply(policy, frame.delta)
         if frame.registrations:
             policy = policy._replace(
@@ -218,11 +265,17 @@ def _effective_policy(registered: tuple[Any, ...] = ()) -> _EffectivePolicy:
 
 
 def _grant_in_active_frame(clazz: Any) -> bool:
-    """Grant a trusted registration to the innermost active policy scope, if any."""
+    """Grant a trusted registration to the innermost active policy scope, if any.
+
+    Scopes that an initialization session consumed are skipped: the session itself
+    receives the registration through the baseline that closing it restores.
+    """
+    session = _current_session()
+    consumed = session.consumed if session is not None else frozenset()
     frames = _AUTHORIZATION_FRAMES.get()
     for index in reversed(range(len(frames))):
         frame = frames[index]
-        if frame.receives_registrations:
+        if frame.receives_registrations and frame.identity not in consumed:
             if not any(c is clazz for c in frame.registrations):
                 frame = frame._replace(registrations=(*frame.registrations, clazz))
                 # The frame's entry token still restores the state before it.
@@ -241,6 +294,47 @@ def _config_load_guard() -> Iterator[None]:
         yield
     finally:
         _CONFIG_LOAD_GUARD.reset(token)
+
+
+_GUIDE = "https://hydra.cc/docs/advanced/authorization/"
+
+
+class AuthorizationLegacyWarning(FutureWarning):
+    """A LEGACY authorization category allowed something a checked policy refuses."""
+
+
+_LEGACY_WARNED: set[str] = set()
+
+
+def _start_invocation() -> None:
+    """Begin a new invocation: LEGACY warnings may be shown again once."""
+    _LEGACY_WARNED.clear()
+
+
+def _warn_legacy(field: str, request: str) -> None:
+    if field in _LEGACY_WARNED:
+        return
+    _LEGACY_WARNED.add(field)
+    warnings.warn(
+        f"Hydra authorization LEGACY: {request} is allowed only because {field} "
+        "is LEGACY. Hydra 1.5 refuses "
+        f"it unless trusted code grants it with AuthorizationPolicy({field}=[...]). "
+        f"See {_GUIDE}",
+        AuthorizationLegacyWarning,
+        stacklevel=3,
+    )
+
+
+def _policy_scope(authorization: Any) -> Any:
+    """Return the context for an explicit authorization= argument."""
+    if authorization is None:
+        return nullcontext()
+    if type(authorization) is not AuthorizationPolicy:
+        raise TypeError(
+            "authorization must be an AuthorizationPolicy or None, "
+            f"got {type(authorization).__name__}"
+        )
+    return authorization
 
 
 def _reject_in_config_load(action: str) -> None:
@@ -311,6 +405,9 @@ class AuthorizationPolicy(_Activation):
             )
         )
 
+    def __reduce__(self) -> Any:
+        return (_policy_from_delta, (self._delta,))
+
     def __repr__(self) -> str:
         fields = ", ".join(
             f"{name}={value!r}"
@@ -318,6 +415,13 @@ class AuthorizationPolicy(_Activation):
             if value is not None
         )
         return f"AuthorizationPolicy({fields})"
+
+
+def _policy_from_delta(delta: _Delta) -> AuthorizationPolicy:
+    """Rebuild a copied or unpickled policy; activation tokens never travel."""
+    policy = AuthorizationPolicy.__new__(AuthorizationPolicy)
+    _Activation.__init__(policy, delta)
+    return policy
 
 
 def _source_key(path: str) -> str:
@@ -390,7 +494,10 @@ def _authorize_source(element: Any) -> None:
     if _is_declared(element):
         return
     granted = _effective_policy().allowed_search_path_entries
-    if granted is LEGACY or granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+    if granted is LEGACY:
+        _warn_legacy("allowed_search_path_entries", f"Config source '{element.path}'")
+        return
+    if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
         return
     key = _source_key(element.path)
     if key in granted:
@@ -409,7 +516,7 @@ def _authorize_source(element: Any) -> None:
         f"Config source '{element.path}' (provider={element.provider}) is not "
         "authorized. Declare it from trusted code, select it with a command-line "
         "or Compose override, or add it to "
-        "AuthorizationPolicy(allowed_search_path_entries=[...])."
+        f"AuthorizationPolicy(allowed_search_path_entries=[...]). See {_GUIDE}"
     )
 
 
@@ -476,10 +583,8 @@ def _check_restored_bootstrap(bootstrap: Any) -> None:
     """Refuse a restricted singleton snapshot whose policy is not installed."""
     if bootstrap is None or not _bootstrap_required(bootstrap.policy):
         return
-    from hydra.core.plugins import Plugins
-
-    # The active policy as Plugins computes it, including baseline grants.
-    active, expected = Plugins._worker_bootstrap().policy, bootstrap.policy
+    # Restoring drops any session, so only active scopes and baseline grants count.
+    active, expected = _resolve_policy(_baseline_grants(), None), bootstrap.policy
     # In-process workers see outer-scope registrations twice; compare them as sets.
     if active._replace(registered_plugins=()) != expected._replace(
         registered_plugins=()
@@ -493,9 +598,13 @@ def _check_restored_bootstrap(bootstrap: Any) -> None:
 
 
 class _InitializationFrame:
-    """Restore Hydra-owned registry state without copying application objects."""
+    """Restore Hydra-owned registry state without copying application objects.
 
-    def __init__(self) -> None:
+    hydra.main() passes closes_on_clear=False: a task that clears GlobalHydra must
+    not end the invocation's session or its plugins while other jobs still run.
+    """
+
+    def __init__(self, closes_on_clear: bool = True) -> None:
         from hydra._internal.sources_registry import SourcesRegistry
         from hydra.core.global_hydra import GlobalHydra
         from hydra.core.plugins import Plugins
@@ -506,7 +615,9 @@ class _InitializationFrame:
             raise ValueError(
                 "GlobalHydra is already initialized, call GlobalHydra.instance().clear() if you want to re-initialize"
             )
+        self.closes_on_clear = closes_on_clear
         self._closed = False
+        _start_invocation()
         self._snapshots: list[tuple[type, Any, dict[str, Any]]] = []
         for kind in (GlobalHydra, Plugins, SourcesRegistry):
             instance = Singleton._instances.get(kind)
@@ -542,17 +653,23 @@ class _InitializationFrame:
                     discovered.legacy_plugin_discovery,
                 ):
                     instance._discovery_policy = None
+        # The session keeps the policy active now, including the initializer's own.
+        baseline = _baseline_grants()
+        self.session = _Session(
+            _effective_policy(baseline),
+            frozenset(frame.identity for frame in _AUTHORIZATION_FRAMES.get()),
+            len(baseline),
+        )
 
     def __enter__(self) -> "_InitializationFrame":
+        from hydra.core.global_hydra import GlobalHydra
+
+        GlobalHydra.instance()._initialization_frame = self
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        from hydra.core.global_hydra import GlobalHydra
-
         if exc_type is not None:
             self.close()
-        else:
-            GlobalHydra.instance()._initialization_frame = self
 
     def close(self) -> None:
         from hydra.core.singleton import Singleton

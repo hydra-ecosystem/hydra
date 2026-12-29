@@ -8,7 +8,11 @@ from pytest import mark, param
 
 from hydra._internal.core_plugins.basic_sweeper import BasicSweeper
 from hydra.core.override_parser.overrides_parser import OverridesParser
-from hydra.test_utils.test_utils import assert_multiline_regex_search, run_process
+from hydra.test_utils.test_utils import (
+    WARNINGS_AS_ERRORS,
+    assert_multiline_regex_search,
+    run_process,
+)
 
 
 @mark.parametrize(
@@ -84,7 +88,7 @@ def test_partial_failure(
 ) -> None:
     cmd = [
         sys.executable,
-        "-Werror",
+        *WARNINGS_AS_ERRORS,
         "tests/test_apps/app_can_fail/my_app.py",
         "--multirun",
         "+divisor=1,0",
@@ -154,6 +158,7 @@ def test_multiple_failures_log_to_own_job_files(
 def test_glob_uses_primary_config_searchpath(tmpdir: Any) -> None:
     cmd = [
         sys.executable,
+        *WARNINGS_AS_ERRORS,
         "tests/test_apps/glob_searchpath/my_app.py",
         "+group1@=glob(file*)",
         f"hydra.sweep.dir={tmpdir}",

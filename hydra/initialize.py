@@ -3,7 +3,8 @@ import os
 from typing import Any, Sequence
 
 from hydra import version
-from hydra._internal.authorization import _InitializationFrame
+from hydra._internal.authorization import _InitializationFrame, _policy_scope
+from hydra._internal.deprecation_warning import deprecation_warning
 from hydra._internal.hydra import Hydra
 from hydra._internal.utils import (
     compute_search_path_dir,
@@ -11,6 +12,7 @@ from hydra._internal.utils import (
     create_config_search_path_from_sources,
     detect_calling_file_or_module_from_stack_frame,
     detect_task_name,
+    resolve_config_search_path,
 )
 from hydra.errors import HydraException
 
@@ -30,6 +32,9 @@ class initialize:
     :param config_path: absolute path or path relative to the parent of the caller
     :param job_name: the value for hydra.job.name (By default it is automatically detected based on the caller)
     :param caller_stack_depth: stack depth of the caller, defaults to 1 (direct caller).
+    :param config_search_path: additional config sources searched after config_path,
+        in order: absolute file://, pkg://, structured://module or caller:// URIs.
+    :param authorization: an AuthorizationPolicy for this initialization session.
     """
 
     def __init__(
@@ -38,8 +43,15 @@ class initialize:
         job_name: str | None = None,
         caller_stack_depth: int = 1,
         version_base: str | None = version._UNSPECIFIED_,
+        *,
+        config_search_path: Sequence[str] | None = None,
+        authorization: Any = None,
     ) -> None:
-        with _InitializationFrame() as self._initialization_frame:
+        # The explicit policy is active before the session captures its policy.
+        with (
+            _policy_scope(authorization),
+            _InitializationFrame() as self._initialization_frame,
+        ):
             version.setbase(version_base)
 
             calling_file, calling_module = (
@@ -49,13 +61,14 @@ class initialize:
                 job_name = detect_task_name(
                     calling_file=calling_file, calling_module=calling_module
                 )
-
-            Hydra.create_main_hydra_file_or_module(
-                calling_file=calling_file,
-                calling_module=calling_module,
-                config_path=config_path,
-                job_name=job_name,
+            primary = compute_search_path_dir(calling_file, calling_module, config_path)
+            sources = ([] if primary is None else [primary]) + (
+                resolve_config_search_path(
+                    config_search_path, calling_file, calling_module
+                )
             )
+            csp = create_config_search_path_from_sources(sources)
+            Hydra.create_main_hydra2(task_name=job_name, config_search_path=csp)
 
     def __enter__(self, *args: Any, **kwargs: Any) -> None: ...
 
@@ -80,8 +93,13 @@ class initialize_config_module:
         config_module: str,
         job_name: str = "app",
         version_base: str | None = version._UNSPECIFIED_,
+        *,
+        authorization: Any = None,
     ):
-        with _InitializationFrame() as self._initialization_frame:
+        with (
+            _policy_scope(authorization),
+            _InitializationFrame() as self._initialization_frame,
+        ):
             version.setbase(version_base)
 
             Hydra.create_main_hydra_file_or_module(
@@ -114,8 +132,13 @@ class initialize_config_dir:
         config_dir: str,
         job_name: str = "app",
         version_base: str | None = version._UNSPECIFIED_,
+        *,
+        authorization: Any = None,
     ) -> None:
-        with _InitializationFrame() as self._initialization_frame:
+        with (
+            _policy_scope(authorization),
+            _InitializationFrame() as self._initialization_frame,
+        ):
             version.setbase(version_base)
 
             # Relative here would be interpreted as relative to cwd, which - depending on when it run
@@ -137,11 +160,15 @@ class initialize_config_dir:
         return "hydra.initialize_config_dir()"
 
 
-class initialize_config_search_path:
-    """Initialize Hydra with ordered config source URIs, including caller://."""
+class initialize_config_search_path(initialize):
+    """Deprecated: use initialize(config_search_path=[...]) instead."""
 
     def __init__(
-        self, config_search_path: Sequence[str], job_name: str = "app"
+        self,
+        config_search_path: Sequence[str],
+        job_name: str = "app",
+        *,
+        authorization: Any = None,
     ) -> None:
         if isinstance(config_search_path, (str, bytes)) or not isinstance(
             config_search_path, Sequence
@@ -149,53 +176,19 @@ class initialize_config_search_path:
             raise HydraException("config_search_path must be a sequence of URI strings")
         if not config_search_path:
             raise HydraException("config_search_path requires at least one entry")
-        sources = []
-        for index, entry in enumerate(config_search_path):
-            if not isinstance(entry, str):
-                raise HydraException(
-                    f"config_search_path entry {index} must be a URI string"
-                )
-            scheme, separator, path = entry.partition("://")
-            if not separator:
-                raise HydraException(f"config_search_path entry {index} must be a URI")
-            if scheme == "caller":
-                if path.startswith("/") or os.path.isabs(path) or "://" in path:
-                    raise HydraException(
-                        f"config_search_path entry {index} requires a relative caller path"
-                    )
-                calling_file, calling_module = (
-                    detect_calling_file_or_module_from_stack_frame(2)
-                )
-                caller_path = compute_search_path_dir(
-                    calling_file,
-                    calling_module,
-                    path or ("." if calling_file is not None else None),
-                )
-                assert caller_path is not None
-                if "://" not in caller_path:
-                    caller_path = f"file://{caller_path}"
-                sources.append(caller_path)
-                continue
-            if not scheme or not path:
-                raise HydraException(
-                    f"config_search_path entry {index} must have a scheme and path"
-                )
-            if scheme == "file" and not os.path.isabs(path):
-                raise HydraException(
-                    f"config_search_path entry {index} requires an absolute file path"
-                )
-            sources.append(entry)
-
-        with _InitializationFrame() as self._initialization_frame:
-            version.setbase(version._UNSPECIFIED_)
-            csp = create_config_search_path_from_sources(sources)
-            Hydra.create_main_hydra2(task_name=job_name, config_search_path=csp)
-
-    def __enter__(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        self._initialization_frame.close()
+        deprecation_warning(
+            "initialize_config_search_path() is deprecated; use "
+            "initialize(config_path=None, config_search_path=[...]) instead. See "
+            "https://hydra.cc/docs/advanced/authorization/",
+            stacklevel=2,
+        )
+        super().__init__(
+            config_path=None,
+            job_name=job_name,
+            caller_stack_depth=2,
+            config_search_path=config_search_path,
+            authorization=authorization,
+        )
 
     def __repr__(self) -> str:
         return "hydra.initialize_config_search_path()"

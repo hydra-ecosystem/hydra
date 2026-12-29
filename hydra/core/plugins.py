@@ -1,5 +1,6 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import importlib
+import importlib.util
 import inspect
 import pkgutil
 import re
@@ -9,11 +10,12 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from importlib.metadata import EntryPoint, entry_points
 from timeit import default_timer as timer
-from typing import Any
+from typing import Any, Callable
 
 from omegaconf import DictConfig
 
 from hydra._internal.authorization import (
+    _GUIDE,
     LEGACY,
     UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
     _AuthorizationBootstrap,
@@ -21,6 +23,7 @@ from hydra._internal.authorization import (
     _effective_policy,
     _grant_in_active_frame,
     _reject_in_config_load,
+    _warn_legacy,
 )
 from hydra._internal.execution_policy import _trusted_internal_target
 from hydra._internal.sources_registry import SourcesRegistry
@@ -50,6 +53,11 @@ class ScanStats:
     total_time: float = 0
     total_modules_import_time: float = 0
     modules_import_time: dict[str, float] = field(default_factory=dict)
+
+
+# Plugin module -> classes that importing it registered, and the module being imported.
+_IMPORT_REGISTRATIONS: dict[str, list[type[Plugin]]] = {}
+_importing: str | None = None
 
 
 class Plugins(metaclass=Singleton):
@@ -122,15 +130,31 @@ class Plugins(metaclass=Singleton):
         if not self._permitted(clazz, self._current_policy()):
             raise HydraException(
                 f"{use} requires plugin '{clazz.__module__}.{clazz.__qualname__}', "
-                "which the active plugin authorization does not select. Add its "
-                "entry-point name or module:attribute selector to "
-                f"AuthorizationPolicy(plugins=...). See {_PLUGIN_GUIDE}"
+                "which the active plugin authorization does not select. "
+                f"To use it, {_PLUGIN_REMEDY}"
             )
+
+    def _unauthorized_entry_points(self) -> list[str]:
+        """Names of installed entry points the active policy skips, for diagnostics."""
+        policy = _effective_policy(tuple(self._baseline_grants))
+        if _loads_all(policy):
+            return []
+        return sorted(
+            {
+                ep.name
+                for ep in entry_points(group="hydra.plugins")
+                if ep.name not in policy.plugins and ep.value not in policy.plugins
+            }
+        )
 
     def _initialize(self) -> None:
         policy = _effective_policy(tuple(self._baseline_grants))
         load_all = _loads_all(policy)
         installed = entry_points(group="hydra.plugins")
+        if policy.plugins is LEGACY and (
+            installed or (_scan_enabled(policy) and _has_plugin_namespace())
+        ):
+            _warn_legacy("plugins", "Loading every installed Hydra plugin")
         # Resolve every selector from metadata before importing any candidate.
         selected = (
             [(ep.name, ep) for ep in installed]
@@ -152,7 +176,11 @@ class Plugins(metaclass=Singleton):
 
         namespace_plugins: dict[int, type[Plugin]] = {}
         scanned_plugins, self.stats = self._scan_all_plugins(
-            modules=top_level, namespace_plugins=namespace_plugins
+            modules=top_level,
+            namespace_plugins=namespace_plugins,
+            load=lambda name: self._import_plugin_module(
+                name, lambda: importlib.import_module(name)
+            ),
         )
         entry_point_plugins: set[int] = set()
         selection: dict[str, type[Plugin]] = {}
@@ -165,7 +193,9 @@ class Plugins(metaclass=Singleton):
         for selector, entry_point in selected:
             load_start = timer()
             try:
-                clazz = entry_point.load()
+                clazz = self._import_plugin_module(
+                    _entry_identity(entry_point).partition(":")[0], entry_point.load
+                )
             except Exception as e:
                 message = f"Error loading Hydra plugin entry point '{selector}': {e}"
                 if not load_all:
@@ -221,6 +251,22 @@ class Plugins(metaclass=Singleton):
         self._rebuild(scanned_plugins)
         self._discovery_policy = policy
 
+    def _import_plugin_module(self, module: str, load: Callable[[], Any]) -> Any:
+        """Load from a plugin module, keeping the classes its import registers.
+
+        Python runs a module once, but every session starts without the plugins that
+        earlier sessions registered, so repeat what the first import registered.
+        """
+        global _importing
+        previous, _importing = _importing, module
+        try:
+            loaded = load()
+            for clazz in tuple(_IMPORT_REGISTRATIONS.get(module, ())):
+                self.register(clazz)
+            return loaded
+        finally:
+            _importing = previous
+
     def _rebuild(self, classes: list[type[Plugin]]) -> None:
         # Scheme registrations from an earlier discovery must not survive it.
         SourcesRegistry.instance().types = {}
@@ -266,12 +312,19 @@ class Plugins(metaclass=Singleton):
         _reject_in_config_load("register a plugin")
         if not _is_concrete_plugin_type(clazz):
             raise ValueError("Not a valid Hydra Plugin")
+        if _importing is not None:
+            recorded = _IMPORT_REGISTRATIONS.setdefault(_importing, [])
+            if not any(clazz is c for c in recorded):
+                recorded.append(clazz)
         if clazz not in self._explicit_plugins:
             self._explicit_plugins.append(clazz)
-        if not _grant_in_active_frame(clazz) and not any(
-            clazz is c for c in self._baseline_grants
-        ):
-            self._baseline_grants.append(clazz)
+        if _importing is not None and _loads_all(_effective_policy()):
+            # No plugin was selected, so a later checked policy must not inherit this.
+            pass
+        elif not _grant_in_active_frame(clazz):
+            granted = _effective_policy(tuple(self._baseline_grants))
+            if not any(clazz is c for c in granted.registered_plugins):
+                self._baseline_grants.append(clazz)
         self._register(clazz)
 
     def _register(self, clazz: type[Plugin]) -> None:
@@ -367,6 +420,7 @@ class Plugins(metaclass=Singleton):
         modules: list[Any],
         *,
         namespace_plugins: dict[int, type[Plugin]] | None = None,
+        load: Callable[[str], Any] | None = None,
     ) -> tuple[list[type[Plugin]], ScanStats]:
         stats = ScanStats()
         stats.total_time = timer()
@@ -387,7 +441,7 @@ class Plugins(metaclass=Singleton):
                     import_time = timer()
 
                     with warnings.catch_warnings(record=True) as recorded_warnings:
-                        loaded_mod = importlib.import_module(modname)
+                        loaded_mod = (load or importlib.import_module)(modname)
 
                     import_time = timer() - import_time
                     if len(recorded_warnings) > 0:
@@ -463,10 +517,22 @@ class Plugins(metaclass=Singleton):
             )
 
 
-_PLUGIN_GUIDE = "https://hydra.cc/docs/upgrades/1.3_to_1.4/plugin_discovery/"
+_PLUGIN_REMEDY = (
+    "authorize its entry-point name or module:attribute from trusted code with "
+    "AuthorizationPolicy(plugins=[...]) or on the command line with "
+    f"--authorize-plugin. See {_GUIDE}"
+)
 _LAUNCHER_GUIDE = (
     "https://hydra.cc/docs/advanced/plugins/develop/#launcher-worker-authorization"
 )
+
+
+def _has_plugin_namespace() -> bool:
+    """Whether a hydra_plugins package exists, without importing it."""
+    try:
+        return importlib.util.find_spec("hydra_plugins") is not None
+    except ValueError:  # Already imported without a spec.
+        return True
 
 
 def _loads_all(policy: Any) -> bool:
@@ -531,7 +597,7 @@ def _resolve_selectors(selectors: Any, installed: Any) -> list[tuple[str, EntryP
             found = f" ({', '.join(sorted(candidates))})" if candidates else ""
             raise HydraException(
                 f"{problem} Hydra plugin entry point '{selector}'{found}. Select an "
-                f"installed entry-point name or module:attribute. See {_PLUGIN_GUIDE}"
+                f"installed entry-point name or module:attribute. See {_GUIDE}"
             )
         resolved.append((selector, *candidates.values()))
     return resolved
