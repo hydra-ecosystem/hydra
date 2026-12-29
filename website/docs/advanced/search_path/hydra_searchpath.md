@@ -20,10 +20,15 @@ Setting it in a config selected by the Defaults List results in an error.
 You can also set it on the command line; that value **replaces**, rather than
 appends to, the list in the primary config.
 
-### With `initialize_config_search_path()`
+Entries from a config file are requests. Under a checked
+[authorization policy](../authorization.md#config-sources), each one needs a
+grant in `allowed_search_path_entries`. A literal command-line or `compose()`
+override is declared by the caller and needs no grant.
 
-The sources passed to `initialize_config_search_path()` form the initial search
-path. Hydra finds the primary config in that path before reading its
+### With `config_search_path`
+
+The `config_search_path` sources of `@hydra.main()` or `initialize()` form the
+initial search path, after `config_path`. Hydra finds the primary config in that path before reading its
 `hydra.searchpath`. The config's entries are then searched **after all** the
 initializer's sources; they do not replace them. For example, if the
 initializer receives `["caller://conf", "pkg://shared"]` and the selected

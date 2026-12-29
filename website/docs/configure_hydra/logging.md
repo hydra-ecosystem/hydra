@@ -70,6 +70,9 @@ Hydra does not support replacing Python's global
 target authorization. Express custom logging components in the logging
 configuration and authorize their targets instead.
 
+Config-source and plugin permissions, including their unsafe values, do not
+authorize logging components. See [Authorization](/docs/advanced/authorization).
+
 See [Execution whitelist](/docs/advanced/execution_whitelist) for the
 shared rules for logging and `instantiate()`.
 
