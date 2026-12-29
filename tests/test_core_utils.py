@@ -8,7 +8,7 @@ import traceback
 from typing import Any, cast
 
 from omegaconf import OmegaConf, open_dict
-from pytest import importorskip, mark, raises
+from pytest import fixture, importorskip, mark, raises
 
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
 from hydra._internal.execution_policy import _get_active_execution_whitelist
@@ -1109,6 +1109,78 @@ def test_set_state_refuses_restricted_snapshot_without_worker_context(
     state = _restricted_state()
     with raises(HydraException, match="authorization_worker_context"):
         Singleton.set_state(state)
+
+
+def test_set_state_refuses_to_drop_a_session_policy(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra import initialize
+    from hydra._internal.authorization import AuthorizationPolicy, _effective_policy
+    from hydra.core.singleton import Singleton
+    from hydra.errors import HydraException
+
+    with initialize(authorization=AuthorizationPolicy(allowed_search_path_entries=[])):
+        state = copy.deepcopy(Singleton.get_state())
+        instances = Singleton._instances
+        with raises(HydraException, match="authorization_worker_context"):
+            Singleton.set_state(state)
+        assert Singleton._instances is instances
+        assert _effective_policy().allowed_search_path_entries == ()
+
+
+@fixture
+def session_policy() -> Any:
+    from hydra import initialize
+    from hydra._internal.authorization import AuthorizationPolicy, _effective_policy
+    from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+    from hydra.core.global_hydra import GlobalHydra
+    from hydra.core.plugins import Plugins
+    from hydra.plugins.launcher import Launcher
+
+    class Before(BasicLauncher):
+        pass
+
+    class During(BasicLauncher):
+        pass
+
+    checked = AuthorizationPolicy(allowed_search_path_entries=[], plugins=[])
+    with checked:
+        Plugins.instance().register(Before)
+        session = initialize()
+    with session:
+        Plugins.instance().register(During)
+        yield
+        assert {Before, During} <= set(Plugins.instance().discover(Launcher))
+        # hydra_restore_singletons has been torn down and kept this session.
+        assert _effective_policy().allowed_search_path_entries == ()
+        assert GlobalHydra.instance().is_initialized()
+    assert _effective_policy().allowed_search_path_entries != ()
+    assert not GlobalHydra.instance().is_initialized()
+
+
+def test_restore_fixture_keeps_an_outer_session(
+    session_policy: Any, hydra_restore_singletons: Any
+) -> None:
+    from hydra.core.global_hydra import GlobalHydra
+
+    GlobalHydra.instance().clear()
+
+
+def test_authorization_policy_can_be_copied_and_pickled() -> None:
+    from hydra._internal.authorization import _effective_policy
+    from hydra.authorization import LEGACY, AuthorizationPolicy, replace
+
+    policy = AuthorizationPolicy(
+        allowed_search_path_entries=["pkg://a"], plugins=replace(["p"])
+    )
+    with policy:
+        expected = _effective_policy()
+        payload = pickle.dumps(policy)
+        restored = pickle.loads(payload)  # nosec B301: trusted test data
+    for copied in (restored, copy.copy(policy), copy.deepcopy(policy)):
+        assert _effective_policy().plugins is LEGACY
+        with copied:
+            assert _effective_policy() == expected
 
 
 def test_plugin_rediscovery_rebuilds_config_source_schemes(
