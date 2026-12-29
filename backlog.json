@@ -1,6 +1,6 @@
 {
-  "generated_on": "2026-12-28",
-  "generated_at": "2026-12-28T07:10:50Z",
+  "generated_on": "2026-12-29",
+  "generated_at": "2026-12-29T03:19:08Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 54,
@@ -106,6 +106,10 @@
         {
           "number": 3650,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3650"
+        },
+        {
+          "number": 3651,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3651"
         }
       ],
       "created": "2026-11-02",
@@ -3003,6 +3007,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-29T03:19:08Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3651"
+    },
+    {
       "ts": "2026-12-26T19:30:14Z",
       "kind": "pr",
       "issue": 3606,
@@ -4651,14 +4663,6 @@
       "issue": 3440,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3440",
       "title": "hydra.mode discovery composes the config twice on every invocation"
-    },
-    {
-      "ts": "2026-09-29T22:15:11Z",
-      "kind": "pr",
-      "issue": 3440,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3440",
-      "title": "hydra.mode discovery composes the config twice on every invocation",
-      "detail": "linked #3489"
     }
   ]
 }
