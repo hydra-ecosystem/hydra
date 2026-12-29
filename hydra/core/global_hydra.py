@@ -36,8 +36,8 @@ class GlobalHydra(metaclass=Singleton):
     def clear(self) -> None:
         self.hydra = None
         frame = self._initialization_frame
-        self._initialization_frame = None
-        if frame is not None:
+        if frame is not None and frame.closes_on_clear:
+            self._initialization_frame = None
             frame.close()
 
     @staticmethod

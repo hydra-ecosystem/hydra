@@ -106,6 +106,7 @@ module.exports = {
             'advanced/override_aliases',
             'advanced/defaults_list',
             'advanced/overriding_packages',
+            'advanced/authorization',
             {
                 type: 'category',
                 label: 'Execution whitelist',

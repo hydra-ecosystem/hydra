@@ -32,6 +32,7 @@ from hydra.errors import (
 )
 from hydra.experimental.callback import Callback
 from hydra.test_utils.test_utils import (
+    WARNINGS_AS_ERRORS,
     TSweepRunner,
     TTaskRunner,
     assert_multiline_regex_search,
@@ -935,6 +936,7 @@ for details.
                                     The config_path is absolute or relative to the Python file declaring @hydra.main()
                 --config-name,-cn : Overrides the config_name specified in hydra.main()
                 --config-dir,-cd : Adds an additional config dir to the config search path
+                --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
                 --info,-i : Print Hydra information [all|aliases|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
@@ -991,6 +993,7 @@ for details.
                                     The config_path is absolute or relative to the Python file declaring @hydra.main()
                 --config-name,-cn : Overrides the config_name specified in hydra.main()
                 --config-dir,-cd : Adds an additional config dir to the config search path
+                --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
                 --info,-i : Print Hydra information [all|aliases|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
@@ -1156,7 +1159,7 @@ def test_interpolating_dir_hydra_to_app(
 def test_sys_exit(tmpdir: Path) -> None:
     cmd = [
         sys.executable,
-        "-Werror",
+        *WARNINGS_AS_ERRORS,
         "tests/test_apps/sys_exit/my_app.py",
         f'hydra.run.dir="{str(tmpdir)}"',
         "hydra.job.chdir=True",
@@ -3150,3 +3153,231 @@ def test_multirun_restores_hydra_config_when_sweep_raises(
             pass
 
     assert not HydraConfig.initialized()
+
+
+@mark.parametrize("old", [None, ["x.y"]])
+def test_main_rejects_policy_with_old_execution_argument(old: Any) -> None:
+    from hydra.authorization import AuthorizationPolicy
+
+    with raises(TypeError, match="authorization and execution_whitelist"):
+        main(
+            config_path=None,
+            version_base=None,
+            execution_whitelist=old,
+            authorization=AuthorizationPolicy(),
+        )
+    with raises(TypeError, match="AuthorizationPolicy"):
+        main(config_path=None, version_base=None, authorization={"plugins": []})
+
+
+_POLICY_APP = """
+import hydra
+from hydra.authorization import AuthorizationPolicy
+
+
+@hydra.main(
+    config_path=None,
+    config_name="config",
+    config_search_path=["caller://conf"],
+    authorization=AuthorizationPolicy(allowed_search_path_entries=[]),
+)
+def app(cfg):
+    print("value", cfg.value)
+
+
+app()
+"""
+
+
+def test_main_declares_config_search_path_and_applies_policy(tmp_path: Path) -> None:
+    (tmp_path / "conf").mkdir()
+    (tmp_path / "conf" / "config.yaml").write_text("value: 3\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text(_POLICY_APP, encoding="utf-8")
+    run_dir = f"hydra.run.dir={tmp_path / 'out'}"
+    out, _ = run_python_script([str(tmp_path / "app.py"), run_dir])
+    assert out == "value 3"
+
+    # A config-authored source is a request; the checked policy refuses it.
+    (tmp_path / "conf" / "config.yaml").write_text(
+        f"value: 3\nhydra:\n  searchpath:\n    - file://{tmp_path}\n",
+        encoding="utf-8",
+    )
+    err = run_with_error([str(tmp_path / "app.py"), run_dir])
+    assert "is not authorized" in err
+    assert "https://hydra.cc/docs/advanced/authorization/" in err
+
+
+def test_primary_config_path_precedes_config_search_path(tmp_path: Path) -> None:
+    for name in ("primary", "extra"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "config.yaml").write_text(
+            f"value: {name}\n", encoding="utf-8"
+        )
+    (tmp_path / "app.py").write_text(
+        dedent("""
+        import hydra
+
+        with hydra.initialize("primary", config_search_path=["caller://extra"]):
+            print("initialize", hydra.compose("config").value)
+
+        @hydra.main("primary", "config", config_search_path=["caller://extra"])
+        def app(cfg):
+            print("main", cfg.value)
+
+        app()
+        """),
+        encoding="utf-8",
+    )
+    out, _ = run_python_script(
+        [str(tmp_path / "app.py"), f"hydra.run.dir={tmp_path / 'out'}"]
+    )
+    assert out.splitlines() == ["initialize primary", "main primary"]
+
+
+def _install_plugin(site: Path, attr: str, source: str) -> None:
+    """Make installed_plugin:attr an installed plugin named "installed"."""
+    (site / "installed_plugin.py").write_text(dedent(source), encoding="utf-8")
+    info = site / "installed_plugin-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: installed-plugin\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (info / "entry_points.txt").write_text(
+        f"[hydra.plugins]\ninstalled = installed_plugin:{attr}\n", encoding="utf-8"
+    )
+
+
+def test_authorize_plugin_flag_selects_installed_plugin(tmp_path: Path) -> None:
+    _install_plugin(
+        tmp_path,
+        "FlagPlugin",
+        """
+        from hydra.plugins.search_path_plugin import SearchPathPlugin
+
+        print("plugin imported")
+
+        class FlagPlugin(SearchPathPlugin):
+            def manipulate_search_path(self, search_path):
+                print("plugin used")
+        """,
+    )
+    (tmp_path / "app.py").write_text(
+        dedent("""
+        import hydra
+        from hydra.authorization import AuthorizationPolicy
+
+        @hydra.main(authorization=AuthorizationPolicy(plugins=[]))
+        def app(cfg):
+            print("ran")
+
+        app()
+        """),
+        encoding="utf-8",
+    )
+    cmd = [str(tmp_path / "app.py"), f"hydra.run.dir={tmp_path / 'out'}"]
+    out, _ = run_python_script(cmd)
+    assert out == "ran"
+    out, _ = run_python_script([*cmd, "--authorize-plugin", "installed"])
+    assert out.splitlines() == ["plugin imported", "plugin used", "ran"]
+
+
+def test_clear_in_task_keeps_plugins_for_later_jobs(tmp_path: Path) -> None:
+    _install_plugin(
+        tmp_path,
+        "CustomSource",
+        """
+        from hydra._internal.core_plugins.file_config_source import FileConfigSource
+
+        class CustomSource(FileConfigSource):
+            @staticmethod
+            def scheme():
+                return "custom"
+        """,
+    )
+    (tmp_path / "conf" / "extras").mkdir(parents=True)
+    (tmp_path / "conf" / "extras" / "extra.yaml").write_text(
+        "found: true\n", encoding="utf-8"
+    )
+    (tmp_path / "app.py").write_text(
+        dedent("""
+        import hydra
+        from hydra.core.global_hydra import GlobalHydra
+
+        @hydra.main()
+        def app(cfg):
+            print(cfg.x, cfg.extra.found)
+            GlobalHydra.instance().clear()
+
+        app()
+        app()
+        """),
+        encoding="utf-8",
+    )
+    out, _ = run_python_script(
+        [
+            str(tmp_path / "app.py"),
+            "-m",
+            "+x=1,2",
+            "+extras@extra=extra",
+            f"hydra.searchpath=[custom://{(tmp_path / 'conf').as_posix()}]",
+            f"hydra.sweep.dir={tmp_path / 'sweep'}",
+            "hydra/hydra_logging=none",
+            "hydra/job_logging=none",
+        ]
+    )
+    assert out.splitlines() == ["1 True", "2 True"] * 2
+
+
+_SESSION_APP = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import hydra
+from hydra._internal.authorization import _effective_policy
+from hydra.authorization import LEGACY, AuthorizationPolicy
+from hydra.core.global_hydra import GlobalHydra
+from hydra.core.plugins import Plugins
+
+
+def show(cfg):
+    here = _effective_policy().allowed_search_path_entries
+    with ThreadPoolExecutor() as executor:
+        thread = executor.submit(_effective_policy).result()
+    assert thread.allowed_search_path_entries == here
+    print(cfg.x, "LEGACY" if here is LEGACY else here)
+    # Applications may replace the session, also between multirun jobs.
+    GlobalHydra.instance().clear()
+    with hydra.initialize():
+        assert _effective_policy().allowed_search_path_entries == here
+
+
+checked = AuthorizationPolicy(plugins=[], allowed_search_path_entries=[])
+hydra.main(authorization=checked)(show)()
+assert not GlobalHydra.instance().is_initialized()
+Plugins.instance().discover()
+hydra.main()(show)()
+hydra.main(authorization=checked)(show)()
+"""
+
+
+@mark.parametrize("multirun", [False, True])
+def test_main_policy_covers_only_its_own_invocation(
+    tmp_path: Path, multirun: bool
+) -> None:
+    (tmp_path / "app.py").write_text(_SESSION_APP, encoding="utf-8")
+    args = ["-m", "+x=1,2"] if multirun else ["+x=1"]
+    out, _ = run_python_script(
+        [
+            str(tmp_path / "app.py"),
+            *args,
+            f"hydra.run.dir={tmp_path / 'out'}",
+            f"hydra.sweep.dir={tmp_path / 'sweep'}",
+            "hydra/hydra_logging=none",
+            "hydra/job_logging=none",
+        ]
+    )
+    jobs = ["1", "2"] if multirun else ["1"]
+    assert out.splitlines() == [
+        f"{x} {policy}" for policy in ("()", "LEGACY", "()") for x in jobs
+    ]
