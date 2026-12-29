@@ -34,6 +34,8 @@ Running Hydra applications:
 - **--config-dir,-cd**: Adds an additional config directory to the [config search path](search_path.md).   
   A relative directory is resolved from the current working directory. This is
   useful for installed apps that want to allow their users to provide additional configs.
+- **--authorize-plugin**: Authorizes installed plugins by entry-point name or `module:attribute`.
+  Repeat it or pass a comma-separated list. See [Authorization](authorization.md#plugins).
 
 Misc:
 - **--shell-completion,-sc**: Install or Uninstall [shell tab completion](/tutorials/basic/running_your_app/6_tab_completion.md).

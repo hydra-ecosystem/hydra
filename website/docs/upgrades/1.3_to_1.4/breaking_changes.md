@@ -70,6 +70,25 @@ alongside this guide.
 - Legacy `hydra_plugins` namespace scanning is deprecated. Register plugins
   through [entry points](/docs/upgrades/1.3_to_1.4/plugin_discovery).
 
+### Config source and plugin authorization
+
+Hydra 1.4 adds [authorization](/docs/advanced/authorization) for config sources
+and plugins, alongside the execution whitelist. Each category defaults to
+`LEGACY` in 1.4. Hydra emits an `AuthorizationLegacyWarning` when it loads a
+config source or plugin that a checked policy would refuse. Hydra 1.5 will default every category
+to empty grants.
+
+- Under a checked policy, a `hydra.searchpath` entry from a config file needs a
+  grant in `allowed_search_path_entries`.
+- Under any non-`LEGACY` category, including an execution whitelist alone, or
+  with `legacy_plugin_discovery=False`, Hydra refuses launchers that do not
+  install the policy in their workers before any job starts. The Ray and RQ
+  launchers do not support this yet; use them only with `LEGACY` policies.
+- A `compose()` call cannot select plugins that its initialization session did
+  not discover.
+- `initialize_config_search_path()` is deprecated. Use
+  `initialize(config_path=None, config_search_path=[...])`.
+
 ### Execution whitelist
 
 Resolving config-selected Python targets without an execution whitelist supplied

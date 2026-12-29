@@ -21,6 +21,7 @@ from hydra import (
     initialize_config_search_path,
     version,
 )
+from hydra._internal.authorization import AuthorizationLegacyWarning
 from hydra._internal.config_search_path_impl import ConfigSearchPathImpl
 from hydra.core.config_search_path import SearchPathQuery
 from hydra.core.config_store import ConfigStore
@@ -141,7 +142,7 @@ def test_initialization_restores_plugin_registries(
         "path": lambda: initialize(),
         "module": lambda: initialize_config_module("hydra.test_utils.configs"),
         "directory": lambda: initialize_config_dir(str(tmp_path)),
-        "search_path": lambda: initialize_config_search_path([f"file://{tmp_path}"]),
+        "search_path": lambda: initialize(config_search_path=[f"file://{tmp_path}"]),
     }
     with factories[initializer]():
         assert Plugins.instance() is plugins
@@ -303,6 +304,7 @@ def test_suppress_version_base_warning(hydra_restore_singletons: Any) -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         warnings.filterwarnings("ignore", category=Hydra15MigrationWarning)
+        warnings.filterwarnings("ignore", category=AuthorizationLegacyWarning)
         initialize(version_base=None)
         warnings.warn("unrelated warning", UserWarning)
 
@@ -335,7 +337,7 @@ def test_initialize_with_config_path(hydra_restore_singletons: Any) -> None:
     assert idx != -1
 
 
-def test_initialize_config_search_path_composes_across_sources(
+def test_initialize_config_search_path_arg_composes_across_sources(
     hydra_restore_singletons: Any, tmp_path: Path
 ) -> None:
     (tmp_path / "config.yaml").write_text(
@@ -344,7 +346,7 @@ def test_initialize_config_search_path_composes_across_sources(
     )
     paths = [f"file://{tmp_path}", "pkg://hydra.test_utils.configs"]
 
-    with initialize_config_search_path(paths):
+    with initialize(config_search_path=paths):
         assert compose(config_name="config") == {"foo": 10, "source": "external"}
         search_path = GlobalHydra.instance().config_loader().get_search_path()
         assert [
@@ -352,7 +354,7 @@ def test_initialize_config_search_path_composes_across_sources(
         ] == paths
 
 
-def test_initialize_config_search_path_uses_first_match(
+def test_initialize_config_search_path_arg_uses_first_match(
     hydra_restore_singletons: Any, tmp_path: Path
 ) -> None:
     first, second = tmp_path / "first", tmp_path / "second"
@@ -361,16 +363,16 @@ def test_initialize_config_search_path_uses_first_match(
     (first / "config.yaml").write_text("source: first\n", encoding="utf-8")
     (second / "config.yaml").write_text("source: second\n", encoding="utf-8")
 
-    with initialize_config_search_path([f"file://{first}", f"file://{second}"]):
+    with initialize(config_search_path=[f"file://{first}", f"file://{second}"]):
         assert compose(config_name="config") == {"source": "first"}
-    with initialize_config_search_path([f"file://{second}", f"file://{first}"]):
+    with initialize(config_search_path=[f"file://{second}", f"file://{first}"]):
         assert compose(config_name="config") == {"source": "second"}
 
 
-def test_initialize_config_search_path_caller_directory(
+def test_initialize_config_search_path_arg_caller_directory(
     hydra_restore_singletons: Any,
 ) -> None:
-    with initialize_config_search_path(["caller://"]):
+    with initialize(config_search_path=["caller://"]):
         search_path = GlobalHydra.instance().config_loader().get_search_path()
         assert [
             entry.path for entry in search_path.get_path() if entry.provider == "main"
@@ -379,10 +381,10 @@ def test_initialize_config_search_path_caller_directory(
         assert cfg.test_apps.app_with_cfg_groups.conf.optimizer.type == "adam"
 
 
-def test_initialize_config_search_path_caller_relative_directory(
+def test_initialize_config_search_path_arg_caller_relative_directory(
     hydra_restore_singletons: Any,
 ) -> None:
-    with initialize_config_search_path(["caller://test_apps/app_with_cfg_groups/conf"]):
+    with initialize(config_search_path=["caller://test_apps/app_with_cfg_groups/conf"]):
         search_path = GlobalHydra.instance().config_loader().get_search_path()
         assert [
             entry.path for entry in search_path.get_path() if entry.provider == "main"
@@ -392,12 +394,12 @@ def test_initialize_config_search_path_caller_relative_directory(
         assert compose(config_name="optimizer/adam").optimizer.type == "adam"
 
 
-def test_initialize_config_search_path_restores_global_hydra(
+def test_initialize_config_search_path_arg_restores_global_hydra(
     hydra_restore_singletons: Any, tmp_path: Path
 ) -> None:
     (tmp_path / "config.yaml").write_text("source: outer\n", encoding="utf-8")
-    with initialize_config_search_path(
-        ["pkg://hydra.test_utils.configs"], job_name="inner"
+    with initialize(
+        config_search_path=["pkg://hydra.test_utils.configs"], job_name="inner"
     ):
         assert compose(return_hydra_config=True).hydra.job.name == "inner"
     assert not GlobalHydra.instance().is_initialized()
@@ -407,10 +409,10 @@ def test_initialize_config_search_path_restores_global_hydra(
     assert not GlobalHydra.instance().is_initialized()
 
 
-def test_initialize_config_search_path_globally(
+def test_initialize_config_search_path_arg_globally(
     hydra_restore_singletons: Any,
 ) -> None:
-    initialize_config_search_path(["pkg://hydra.test_utils.configs"])
+    initialize(config_search_path=["pkg://hydra.test_utils.configs"])
     assert GlobalHydra.instance().is_initialized()
     assert compose(config_name="group1/file1") == {"foo": 10}
 
@@ -418,7 +420,6 @@ def test_initialize_config_search_path_globally(
 @mark.parametrize(
     ("paths", "message"),
     [
-        ([], "at least one"),
         ("pkg://hydra.test_utils.configs", "sequence"),
         ([42], "entry 0"),
         (["hydra.test_utils.configs"], "URI"),
@@ -428,19 +429,48 @@ def test_initialize_config_search_path_globally(
         (["caller://pkg://module"], "relative"),
     ],
 )
-def test_initialize_config_search_path_rejects_invalid_entries(
+def test_initialize_config_search_path_arg_rejects_invalid_entries(
     hydra_restore_singletons: Any, paths: Any, message: str
 ) -> None:
     with raises(HydraException, match=message):
-        initialize_config_search_path(paths)
+        initialize(config_search_path=paths)
     assert not GlobalHydra.instance().is_initialized()
 
 
-def test_initialize_config_search_path_rejects_unregistered_scheme(
+def test_initialize_config_search_path_arg_rejects_unregistered_scheme(
     hydra_restore_singletons: Any,
 ) -> None:
     with raises(ValueError, match="No config source registered for schema unknown"):
-        initialize_config_search_path(["unknown://configs"])
+        initialize(config_search_path=["unknown://configs"])
+
+
+def test_deprecated_initialize_config_search_path_delegates(
+    hydra_restore_singletons: Any,
+) -> None:
+    with warns(UserWarning, match="initialize_config_search_path\\(\\) is deprecated"):
+        with initialize_config_search_path(
+            ["caller://", "pkg://hydra.test_utils.configs"]
+        ):
+            search_path = GlobalHydra.instance().config_loader().get_search_path()
+            assert [
+                entry.path
+                for entry in search_path.get_path()
+                if entry.provider == "main"
+            ] == [
+                f"file://{Path(__file__).resolve().parent}",
+                "pkg://hydra.test_utils.configs",
+            ]
+            cfg = compose(config_name="group1/file1", return_hydra_config=True)
+            assert cfg.foo == 10 and cfg.hydra.job.name == "app"
+    assert not GlobalHydra.instance().is_initialized()
+
+
+@mark.parametrize("paths", [[], "pkg://hydra.test_utils.configs"])
+def test_deprecated_initialize_config_search_path_requires_a_sequence(
+    hydra_restore_singletons: Any, paths: Any
+) -> None:
+    with raises(HydraException, match="at least one|sequence"):
+        initialize_config_search_path(paths)
 
 
 def test_initialize_config_search_path_has_no_version_base_parameter() -> None:
@@ -1084,6 +1114,7 @@ class TestConfigSearchPathOverride:
 def test_initialize_without_config_path(tmpdir: Path) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", category=AuthorizationLegacyWarning)
         with initialize():
             pass
 
@@ -1178,3 +1209,171 @@ def test_enum_with_removed_defaults_list(hydra_restore_singletons: Any) -> None:
 
     cfg = compose("conf")
     assert cfg == {"enum_dict": {}, "int_dict": {}, "str_dict": {}}
+
+
+def _config_requesting_source(primary: Path, requested: Path) -> None:
+    requested.mkdir(exist_ok=True)
+    (requested / "extra.yaml").write_text("extra: true\n", encoding="utf-8")
+    (primary / "config.yaml").write_text(
+        f"hydra:\n  searchpath:\n    - file://{requested}\nvalue: 1\n",
+        encoding="utf-8",
+    )
+
+
+def test_global_initializer_policy_outlives_its_constructor(
+    hydra_restore_singletons: Any, tmp_path: Path
+) -> None:
+    from hydra._internal.authorization import _effective_policy
+    from hydra.authorization import LEGACY, AuthorizationPolicy
+
+    requested = tmp_path / "requested"
+    _config_requesting_source(tmp_path, requested)
+    policy = AuthorizationPolicy(allowed_search_path_entries=[])
+    initialize(config_search_path=[f"file://{tmp_path}"], authorization=policy)
+    try:
+        # The constructor's context has exited; the session keeps its policy.
+        with raises(ConfigCompositionException, match="is not authorized"):
+            compose(config_name="config")
+        granted = AuthorizationPolicy(allowed_search_path_entries=[str(requested)])
+        assert compose(config_name="config", authorization=granted).value == 1
+    finally:
+        GlobalHydra.instance().clear()
+    assert _effective_policy().allowed_search_path_entries is LEGACY
+
+
+def test_compose_unsafe_source_value_lasts_for_one_call(
+    hydra_restore_singletons: Any, tmp_path: Path
+) -> None:
+    from hydra.authorization import (
+        UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+        AuthorizationPolicy,
+    )
+
+    _config_requesting_source(tmp_path, tmp_path / "requested")
+    with initialize(
+        config_search_path=[f"file://{tmp_path}"],
+        authorization=AuthorizationPolicy(allowed_search_path_entries=[]),
+    ):
+        unsafe = AuthorizationPolicy(
+            allowed_search_path_entries=UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+        )
+        assert compose(config_name="config", authorization=unsafe).value == 1
+        with raises(ConfigCompositionException, match="is not authorized"):
+            compose(config_name="config")
+
+
+def test_compose_refuses_plugin_policy_that_needs_new_discovery(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra.authorization import AuthorizationPolicy
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    Singleton._instances.pop(Plugins, None)
+    with initialize(
+        config_path="../hydra/test_utils/configs",
+        authorization=AuthorizationPolicy(plugins=[]),
+    ):
+        assert compose(config_name="compose", authorization=None) is not None
+        widen = AuthorizationPolicy(plugins=["tests.test_compose:ScopedPlugin"])
+        with raises(HydraException, match="outside the initialized plugin selection"):
+            compose(config_name="compose", authorization=widen)
+
+
+@mark.parametrize("make", [lambda: {"plugins": []}, lambda: "LEGACY"])
+def test_initializers_reject_non_policy_authorization(
+    hydra_restore_singletons: Any, make: Any
+) -> None:
+    with raises(TypeError, match="AuthorizationPolicy"):
+        initialize(authorization=make())
+    assert not GlobalHydra.instance().is_initialized()
+
+
+def test_legacy_source_warning_once_per_invocation(
+    hydra_restore_singletons: Any, tmp_path: Path
+) -> None:
+    from hydra.authorization import AuthorizationPolicy
+
+    _config_requesting_source(tmp_path, tmp_path / "requested")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with initialize(config_search_path=[f"file://{tmp_path}"]):
+            compose(config_name="config")
+            compose(config_name="config")
+    legacy = [
+        str(w.message)
+        for w in caught
+        if issubclass(w.category, AuthorizationLegacyWarning)
+        and "allowed_search_path_entries" in str(w.message)
+    ]
+    assert len(legacy) == 1
+    assert "requested" in legacy[0]
+    assert "https://hydra.cc/docs/advanced/authorization/" in legacy[0]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with initialize(
+            config_search_path=[f"file://{tmp_path}"],
+            authorization=AuthorizationPolicy(
+                allowed_search_path_entries=[str(tmp_path / "requested")]
+            ),
+        ):
+            compose(config_name="config")
+    assert not [w for w in caught if "allowed_search_path_entries" in str(w.message)]
+
+
+def test_legacy_plugin_warning_before_entry_point_loading(
+    hydra_restore_singletons: Any, monkeypatch: Any
+) -> None:
+    from hydra._internal.authorization import _start_invocation
+    from hydra.authorization import AuthorizationPolicy
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    events: list[str] = []
+
+    def showwarning(message: Any, category: Any, *args: Any, **kwargs: Any) -> None:
+        if category is AuthorizationLegacyWarning:
+            assert "plugins is LEGACY" in str(message)
+            events.append("warn")
+
+    class InstalledEntryPoint:
+        name = "installed"
+        value = "installed_plugin:Plugin"
+        group = "hydra.plugins"
+        dist = None
+
+        def load(self) -> Any:
+            events.append("load")
+            raise ImportError("not importable")
+
+    monkeypatch.setattr(
+        "hydra.core.plugins.entry_points", lambda **kwargs: [InstalledEntryPoint()]
+    )
+
+    def discover() -> None:
+        Singleton._instances.pop(Plugins, None)
+        _start_invocation()
+        Plugins.instance().discover()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        monkeypatch.setattr(warnings, "showwarning", showwarning)
+        discover()
+        assert events == ["warn", "load"]
+        with AuthorizationPolicy(plugins=[]):
+            discover()
+        assert events == ["warn", "load"]
+
+
+def test_configstore_only_flow_needs_no_source_grant(
+    hydra_restore_singletons: Any,
+) -> None:
+    from hydra.authorization import AuthorizationPolicy
+
+    ConfigStore.instance().store(name="slice9_store_only", node={"ready": True})
+    with initialize(
+        config_path=None,
+        authorization=AuthorizationPolicy(allowed_search_path_entries=[]),
+    ):
+        assert compose(config_name="slice9_store_only") == {"ready": True}

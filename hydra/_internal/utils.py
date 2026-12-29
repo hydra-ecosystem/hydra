@@ -6,10 +6,11 @@ import os
 import sys
 import traceback
 import warnings
+from contextlib import contextmanager, nullcontext
 from os.path import dirname, join, normpath, realpath
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Sequence, cast
+from typing import TYPE_CHECKING, Any, Iterator, Sequence, cast
 
 from omegaconf import OmegaConf
 from omegaconf.errors import OmegaConfBaseException
@@ -26,6 +27,7 @@ from hydra.core.utils import (
 )
 from hydra.errors import (
     CompactHydraException,
+    HydraException,
     InstantiationException,
     SearchPathException,
 )
@@ -204,6 +206,55 @@ def create_automatic_config_search_path(
 def create_config_search_path(search_path_dir: str | None) -> ConfigSearchPath:
     sources = [] if search_path_dir is None else [search_path_dir]
     return create_config_search_path_from_sources(sources)
+
+
+def resolve_config_search_path(
+    config_search_path: Sequence[str] | None,
+    calling_file: str | None,
+    calling_module: str | None,
+) -> list[str]:
+    """Validate trusted config_search_path URIs and resolve caller:// entries."""
+    if config_search_path is None:
+        return []
+    if isinstance(config_search_path, (str, bytes)) or not isinstance(
+        config_search_path, Sequence
+    ):
+        raise HydraException("config_search_path must be a sequence of URI strings")
+    sources = []
+    for index, entry in enumerate(config_search_path):
+        if not isinstance(entry, str):
+            raise HydraException(
+                f"config_search_path entry {index} must be a URI string"
+            )
+        scheme, separator, path = entry.partition("://")
+        if not separator:
+            raise HydraException(f"config_search_path entry {index} must be a URI")
+        if scheme == "caller":
+            if path.startswith("/") or os.path.isabs(path) or "://" in path:
+                raise HydraException(
+                    f"config_search_path entry {index} requires a relative caller path"
+                )
+            caller_path = compute_search_path_dir(
+                calling_file,
+                calling_module,
+                path or ("." if calling_file is not None else None),
+            )
+            assert caller_path is not None
+            if "://" not in caller_path:
+                # Pin the location now; a later job chdir must not move it.
+                caller_path = f"file://{os.path.abspath(caller_path)}"
+            sources.append(caller_path)
+            continue
+        if not scheme or not path:
+            raise HydraException(
+                f"config_search_path entry {index} must have a scheme and path"
+            )
+        if scheme == "file" and not os.path.isabs(path):
+            raise HydraException(
+                f"config_search_path entry {index} requires an absolute file path"
+            )
+        sources.append(entry)
+    return sources
 
 
 def create_config_search_path_from_sources(sources: Sequence[str]) -> ConfigSearchPath:
@@ -482,6 +533,28 @@ def _get_rerun_overrides(job_dir: str) -> tuple[str | None, list[str]]:
     return saved_hydra.job.config_name, overrides
 
 
+def _plugin_selectors(value: str) -> list[str]:
+    """Parse one --authorize-plugin value: comma-separated, trimmed, nonempty."""
+    selectors = [item.strip() for item in value.split(",")]
+    if not all(selectors):
+        raise argparse.ArgumentTypeError(
+            f"empty plugin selector in '{value}'; separate selectors with commas"
+        )
+    return selectors
+
+
+@contextmanager
+def _invocation_policy(args: argparse.Namespace) -> Iterator[None]:
+    """Apply --authorize-plugin grants for this invocation, before discovery."""
+    from hydra._internal.authorization import AuthorizationPolicy
+
+    selectors = list(
+        dict.fromkeys(s for value in args.authorize_plugin or [] for s in value)
+    )
+    with AuthorizationPolicy(plugins=selectors) if selectors else nullcontext():
+        yield
+
+
 def _run_hydra(
     args: argparse.Namespace,
     args_parser: argparse.ArgumentParser,
@@ -489,7 +562,9 @@ def _run_hydra(
     config_path: str | None,
     config_name: str | None,
     caller_stack_depth: int = 2,
+    config_search_path: Sequence[str] | None = None,
 ) -> None:
+    from hydra._internal.authorization import _InitializationFrame
     from hydra.core.global_hydra import GlobalHydra
     from hydra.core.override_parser.overrides_parser import OverridesParser
 
@@ -525,9 +600,14 @@ def _run_hydra(
 
     validate_config_path(config_path)
 
-    search_path = create_automatic_config_search_path(
-        calling_file, calling_module, config_path
-    )
+    def create_search_path() -> ConfigSearchPath:
+        primary = compute_search_path_dir(calling_file, calling_module, config_path)
+        extra = resolve_config_search_path(
+            config_search_path, calling_file, calling_module
+        )
+        return create_config_search_path_from_sources(
+            ([] if primary is None else [primary]) + extra
+        )
 
     def add_conf_dir() -> None:
         if args.config_dir is not None:
@@ -549,12 +629,15 @@ def _run_hydra(
                 if element.provider == "command-line" and element.path == path:
                     _declare_source(element, "invocation")
 
-    run_and_report(add_conf_dir)
-    hydra = run_and_report(
-        lambda: Hydra.create_main_hydra2(
-            task_name=task_name, config_search_path=search_path
+    # The invocation is a session; closing its frame restores what it replaced.
+    with run_and_report(lambda: _InitializationFrame(closes_on_clear=False)) as frame:
+        search_path = run_and_report(create_search_path)
+        run_and_report(add_conf_dir)
+        hydra = run_and_report(
+            lambda: Hydra.create_main_hydra2(
+                task_name=task_name, config_search_path=search_path
+            )
         )
-    )
 
     try:
         from .config_loader_impl import ConfigLoaderImpl
@@ -674,6 +757,7 @@ def _run_hydra(
             sys.exit(1)
     finally:
         GlobalHydra.instance().clear()
+        frame.close()
 
 
 def _run_app(
@@ -849,6 +933,15 @@ def get_args_parser() -> argparse.ArgumentParser:
         "--config-dir",
         "-cd",
         help="Adds an additional config dir to the config search path",
+    )
+
+    parser.add_argument(
+        "--authorize-plugin",
+        action="append",
+        type=_plugin_selectors,
+        metavar="SELECTOR[,SELECTOR...]",
+        help="Authorize Hydra plugins by entry-point name or module:attribute "
+        "(repeatable)",
     )
 
     parser.add_argument(
