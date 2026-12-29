@@ -39,6 +39,9 @@ def main(
     config_name: str | None = None,
     version_base: str | None = ...,
     execution_whitelist: ExecutionWhitelist = None,
+    *,
+    config_search_path: Sequence[str] | None = None,
+    authorization: AuthorizationPolicy | None = None,
 ) -> Callable[[TaskFunction], Any]:
     ...
 ```
@@ -56,6 +59,10 @@ def main(
 - `execution_whitelist` specifies trusted targets allowed for instantiation and
   Python logging configured by Hydra. See [Execution whitelist](execution_whitelist.md)
   for its syntax and security model.
+- `config_search_path` lists additional config sources, searched in order after
+  `config_path`. See [Additional initial sources](authorization.md#additional-initial-sources).
+- `authorization` sets the [authorization policy](authorization.md) for the whole
+  invocation. Do not combine it with `execution_whitelist`; Hydra raises `TypeError`.
 
 The command-line flags `--config-path` and `--config-name` can override the
 corresponding decorator parameters. See [Hydra command-line flags](hydra-command-line-flags.md).

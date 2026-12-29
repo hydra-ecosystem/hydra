@@ -1222,3 +1222,17 @@ def test_logging_handler_class_invocation_uses_argument_checks_in_legacy_mode() 
     cause = _root_cause(exc_info.value)
     assert isinstance(cause, InstantiationException)
     assert "unsafe parameters: return_value" in str(cause)
+
+
+def test_source_and_plugin_opt_outs_do_not_authorize_logging_targets() -> None:
+    from hydra.authorization import UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+
+    config = _logging_config({"()": "tests.test_logging_config.CustomHandler"})
+    unsafe = UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+    with AuthorizationPolicy(
+        allowed_search_path_entries=unsafe,
+        plugins=unsafe,
+        execution_whitelist=[],
+    ):
+        with raises(ValueError, match="Unable to configure handler"):
+            configure_log(config)

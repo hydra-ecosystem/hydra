@@ -1,0 +1,1 @@
+Deprecate initialize_config_search_path(); use initialize(config_search_path=[...]).
