@@ -1,45 +1,45 @@
 {
   "generated_on": "2026-12-30",
-  "generated_at": "2026-12-30T07:08:52Z",
+  "generated_at": "2026-12-30T15:35:27Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 54,
+    "open_total": 56,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.6
+        "percentage": 5.4
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 45,
-        "percentage": 83.3
+        "count": 47,
+        "percentage": 83.9
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.6
+        "percentage": 5.4
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.9
+        "percentage": 1.8
       }
     ],
     "by_status": [
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 52
+        "count": 54
       },
       {
         "status": "done",
@@ -953,6 +953,41 @@
         "bug"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3644"
+    },
+    {
+      "number": 3652,
+      "title": "Support authorization policies in the Ray launchers",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-30",
+      "updated": "2026-12-30",
+      "labels": [
+        "enhancement",
+        "plugin",
+        "ray-launcher",
+        "launchers"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3652"
+    },
+    {
+      "number": 3653,
+      "title": "Support authorization policies in the RQ launcher",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-30",
+      "updated": "2026-12-30",
+      "labels": [
+        "enhancement",
+        "plugin",
+        "launchers"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3653"
     },
     {
       "number": 385,
@@ -3007,6 +3042,20 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-30T15:35:27Z",
+      "kind": "new",
+      "issue": 3653,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3653",
+      "title": "Support authorization policies in the RQ launcher"
+    },
+    {
+      "ts": "2026-12-30T15:35:27Z",
+      "kind": "new",
+      "issue": 3652,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3652",
+      "title": "Support authorization policies in the Ray launchers"
+    },
+    {
       "ts": "2026-12-29T03:19:08Z",
       "kind": "pr",
       "issue": 3606,
@@ -4649,20 +4698,6 @@
       "issue": 3491,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3491",
       "title": "Harden callback lifecycle guarantees"
-    },
-    {
-      "ts": "2026-09-30T19:02:34Z",
-      "kind": "new",
-      "issue": 3490,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3490",
-      "title": "邀请 hydra 加入 GithubStarMate，让更多人发现你的作品"
-    },
-    {
-      "ts": "2026-09-30T13:21:54Z",
-      "kind": "closed",
-      "issue": 3440,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3440",
-      "title": "hydra.mode discovery composes the config twice on every invocation"
     }
   ]
 }

@@ -1100,3 +1100,5 @@
 {"ts": "2026-12-26T11:59:33Z", "kind": "pr", "issue": 3606, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606", "title": "Authorize config search-path entries and plugins", "detail": "linked #3649"}
 {"ts": "2026-12-26T19:30:14Z", "kind": "pr", "issue": 3606, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606", "title": "Authorize config search-path entries and plugins", "detail": "linked #3650"}
 {"ts": "2026-12-29T03:19:08Z", "kind": "pr", "issue": 3606, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606", "title": "Authorize config search-path entries and plugins", "detail": "linked #3651"}
+{"ts": "2026-12-30T15:35:27Z", "kind": "new", "issue": 3652, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3652", "title": "Support authorization policies in the Ray launchers"}
+{"ts": "2026-12-30T15:35:27Z", "kind": "new", "issue": 3653, "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3653", "title": "Support authorization policies in the RQ launcher"}
