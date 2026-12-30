@@ -1,27 +1,27 @@
 {
   "generated_on": "2026-12-30",
-  "generated_at": "2026-12-30T15:35:27Z",
+  "generated_at": "2026-12-30T19:54:48Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 56,
+    "open_total": 57,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.4
+        "percentage": 5.3
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
         "count": 47,
-        "percentage": 83.9
+        "percentage": 82.5
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.4
+        "percentage": 5.3
       },
       {
         "category": "Question",
@@ -32,8 +32,8 @@
       {
         "category": "Refactor",
         "emoji": "🔧",
-        "count": 1,
-        "percentage": 1.8
+        "count": 2,
+        "percentage": 3.5
       },
       {
         "category": "Build",
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 54
+        "count": 55
       },
       {
         "status": "done",
@@ -110,6 +110,10 @@
         {
           "number": 3651,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3651"
+        },
+        {
+          "number": 3655,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3655"
         }
       ],
       "created": "2026-11-02",
@@ -606,7 +610,7 @@
       "status_emoji": "⬜",
       "prs": [],
       "created": "2026-06-23",
-      "updated": "2026-06-29",
+      "updated": "2026-12-30",
       "labels": [
         "maintenance",
         "plugin",
@@ -956,7 +960,7 @@
     },
     {
       "number": 3652,
-      "title": "Support authorization policies in the Ray launchers",
+      "title": "Support authorization policies in the local Ray launcher",
       "category": "Enhancement",
       "category_emoji": "✨",
       "status": "not started",
@@ -988,6 +992,23 @@
         "launchers"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3653"
+    },
+    {
+      "number": 3654,
+      "title": "Remove the ray_aws launcher in Hydra 1.4",
+      "category": "Refactor",
+      "category_emoji": "🔧",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2026-12-30",
+      "updated": "2026-12-30",
+      "labels": [
+        "maintenance",
+        "plugin",
+        "ray-launcher"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3654"
     },
     {
       "number": 385,
@@ -3042,6 +3063,21 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-30T19:54:48Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3655"
+    },
+    {
+      "ts": "2026-12-30T19:54:48Z",
+      "kind": "new",
+      "issue": 3654,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3654",
+      "title": "Remove the ray_aws launcher in Hydra 1.4"
+    },
+    {
       "ts": "2026-12-30T15:35:27Z",
       "kind": "new",
       "issue": 3653,
@@ -4679,25 +4715,6 @@
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3491",
       "title": "Harden callback lifecycle guarantees",
       "detail": "linked #3492"
-    },
-    {
-      "ts": "2026-10-01T01:52:36Z",
-      "kind": "status",
-      "issue": 3491,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3491",
-      "title": "Harden callback lifecycle guarantees",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3492,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3492"
-      }
-    },
-    {
-      "ts": "2026-09-30T21:00:34Z",
-      "kind": "new",
-      "issue": 3491,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3491",
-      "title": "Harden callback lifecycle guarantees"
     }
   ]
 }
