@@ -1,41 +1,77 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
-import ntpath
 import os
-import zipfile
 from pathlib import Path
 from typing import Any
 
+from hydra._internal.authorization import _shown
+from hydra.errors import ConfigCompositionException
 from hydra.plugins.config_source import ConfigLoadError
 
+_WINDOWS = os.name == "nt"
+_WINDOWS_DEVICES = frozenset(
+    ("CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$")
+    + tuple(f"{port}{digit}" for port in ("COM", "LPT") for digit in "123456789¹²³")
+)
 
-class ConfigPathOutsideRootError(ConfigLoadError):
-    """A config path resolves outside its selected source root."""
+
+class ConfigPathOutsideRootError(ConfigLoadError, ConfigCompositionException):
+    """The text of a config path does not name an item inside its source root."""
+
+
+def _refusal(config_path: str, reason: str) -> ConfigPathOutsideRootError:
+    return ConfigPathOutsideRootError(
+        f"Config path {_shown(config_path)} is not allowed: {reason}."
+    )
+
+
+def normalize_config_path(config_path: str) -> list[str]:
+    """
+    Return the components of a config path below its source root, or refuse it.
+
+    Only the text decides, before any file access. '..' removes the previous component,
+    also when that component is a link. Open the root joined with the returned
+    components, never the original path: the file system reads 'link/..' differently.
+    """
+    if "\0" in config_path:
+        raise _refusal(config_path, "it contains a null byte")
+    text = config_path.replace("\\", "/") if _WINDOWS else config_path
+    if text.startswith("/"):
+        raise _refusal(config_path, "it is an absolute path")
+    parts: list[str] = []
+    for part in text.split("/"):
+        if part == "..":
+            if not parts:
+                raise _refusal(config_path, "it leads outside the config folder")
+            parts.pop()
+        elif part and part != ".":
+            if _WINDOWS and (
+                ":" in part
+                or part[-1] in ". "
+                or part.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICES
+            ):
+                raise _refusal(
+                    config_path, f"Windows does not accept {_shown(part)} as a name"
+                )
+            parts.append(part)
+    return parts
+
+
+def is_config_path_name(name: str) -> bool:
+    """Check that a config path can express a listed name as one component."""
+    try:
+        return normalize_config_path(name) == [name]
+    except ConfigPathOutsideRootError:
+        return False
 
 
 def resolve_file_path(root: str, config_path: str) -> str:
-    """Resolve a config path within a fixed filesystem source root."""
-    try:
-        candidate = os.path.realpath(os.path.join(root, config_path))
-    except (OSError, ValueError) as error:
-        raise ConfigLoadError(
-            f"Cannot resolve config path '{config_path}' within source root '{root}'"
-        ) from error
-    try:
-        common = os.path.commonpath([candidate, root])
-        if os.path.normcase(common) == os.path.normcase(root) and (
-            common == root or os.path.samefile(common, root)
-        ):
-            return candidate
-    except ValueError:
-        pass
-    except OSError as error:
-        raise ConfigLoadError(
-            f"Cannot resolve config path '{config_path}' within source root '{root}'"
-        ) from error
-    raise ConfigPathOutsideRootError(
-        f"Config path '{config_path}' resolves outside source root '{root}'"
-    )
+    """Return the path to open for a config path beneath a normalized root folder."""
+    path = os.path.join(root, *normalize_config_path(config_path))
+    if os.path.abspath(path) != path:
+        # Windows would open something else, such as a device.
+        raise _refusal(config_path, "it leads outside the config folder")
+    return path
 
 
 def package_resource_root(root: Any) -> Any:
@@ -57,32 +93,11 @@ def _require_traversable(resource: Any, *, reading: bool = False) -> None:
 
 
 def resolve_package_path(root: Any, config_path: str) -> Any:
-    """Resolve beneath the established native, archive or trusted virtual root."""
+    """Return the resource to open beneath a folder, archive or trusted reader root."""
     if isinstance(root, Path):
         return Path(resolve_file_path(str(root), config_path))
-    if (
-        "\\" in config_path
-        or config_path.startswith("/")
-        or ntpath.splitdrive(config_path)[0]
-    ):
-        raise ConfigPathOutsideRootError(
-            f"Config path '{config_path}' is outside the package resource root"
-        )
-    parts: list[str] = []
-    for part in config_path.split("/"):
-        if part == "..":
-            if not parts:
-                raise ConfigPathOutsideRootError(
-                    f"Config path '{config_path}' is outside the package resource root"
-                )
-            parts.pop()
-        elif part and part != ".":
-            parts.append(part)
+    parts = normalize_config_path(config_path)
     resource = root.joinpath("/".join(parts)) if parts else root
-    if not isinstance(root, zipfile.Path) and isinstance(
-        resource, (Path, zipfile.Path)
-    ):
-        raise ConfigLoadError("Unsupported concrete package resource containment")
     _require_traversable(resource)
     return resource
 
@@ -91,18 +106,3 @@ def require_package_reader(root: Any, resource: Any) -> None:
     """Require the complete reader protocol before reading or listing content."""
     _require_traversable(root, reading=True)
     _require_traversable(resource, reading=True)
-
-
-def package_resource_name(resource: Any) -> str:
-    """Check an enumerated component before using it in any resource traversal."""
-    name = getattr(resource, "name", None)
-    if (
-        not isinstance(name, str)
-        or not name
-        or name in (".", "..")
-        or "/" in name
-        or "\\" in name
-        or ntpath.splitdrive(name)[0]
-    ):
-        raise ConfigLoadError(f"Invalid package resource name: {name!r}")
-    return name

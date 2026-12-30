@@ -97,7 +97,8 @@ Logging uses the same target checks with a narrow
 allowance for the exact built-in logging components. File paths remain the
 application's responsibility.
 
-Hydra rejects direct configuration references under `hydra._internal`, Hydra
+Hydra rejects direct configuration references under `hydra._internal` and to
+[Hydra's own controls](restricted_targets.md#hydras-own-controls), Hydra
 module state exposed through discovery, and direct mutation of existing Python
 functions and classes. These guards do not sandbox explicitly authorized code
 evaluation, loaders, callbacks, or application functions.

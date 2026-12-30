@@ -1,1 +1,3 @@
-Warn when plugins rely on deprecated namespace discovery.
+Warn when plugins rely on deprecated namespace discovery. Plugins registered
+during initialization are removed when it ends.
+hydra.searchpath overrides need authorization, as in configs; 1.4 warns by default.

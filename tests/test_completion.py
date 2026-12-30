@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from packaging import version
 from pytest import mark, param, skip
@@ -525,6 +526,26 @@ def test_file_completion(
             assert key_eq + os.path.join(prefix, file) == ret[idx]
     finally:
         os.chdir(pwd)
+
+
+@mark.parametrize(
+    "line",
+    [
+        "--config-name=../config ",
+        "--config-name=/config ",
+        "../",
+        "+../group",
+        "+../group=",
+        "/group=",
+    ],
+)
+def test_refused_config_path_completes_nothing(
+    line: str, capsys: Any, recwarn: Any
+) -> None:
+    completion = DefaultCompletionPlugin(create_config_loader())
+    assert completion._query(config_name="config.yaml", line=line) == []
+    assert capsys.readouterr() == ("", "")
+    assert not recwarn.list
 
 
 @mark.parametrize(

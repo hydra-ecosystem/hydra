@@ -117,7 +117,7 @@ def test_authorize_plugin_flags_merge_in_first_occurrence_order() -> None:
         ]
     )
     with utils._invocation_policy(args):
-        assert _effective_policy().plugins == ("a", "b", "c")
+        assert _effective_policy().allowed_plugins[-3:] == ("a", "b", "c")
 
 
 @mark.parametrize("value", ["a,,b", "", " , "])

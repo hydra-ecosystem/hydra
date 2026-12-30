@@ -6,6 +6,54 @@ API choices and later clarifications. Reviews cover their exact document version
 see [current status](supporting/status.md) for delivery progress. The APIs below
 specify the planned complete feature, not functionality supplied by this document.
 
+## Revision of 2026-12
+
+The [requirements](requirements.md) were revised after slices 1 to 9. This section lists
+what changes in the design. Where it differs from the text below, this section applies.
+
+Policy
+- `plugins` is now `allowed_plugins`. `authorize_from_overrides` is a new setting. One
+  internal table lists the fields; combination, worker transfer and `--info authorization`
+  loop over it.
+- Lists add to default grants. The default for plugins is Hydra's official plugins.
+- `AuthorizationPolicy.strict()` turns on every check of the running release.
+  `AuthorizationPolicy.unsafe_disable_all_checks()` turns all of them off and warns.
+- `AuthorizationPolicy` cannot be subclassed.
+
+Sessions
+- An initializer, `hydra.main()` and each worker job open a session. Sessions are kept in one
+  process-wide list, not on `GlobalHydra`, so restoring or replacing singletons does not end
+  one. Threads see the current session.
+- A `with policy:` block belongs to its context. Leaving it removes only its own entry, in any
+  order.
+- In a context that did not create the session, a policy that turns a check on is not
+  switched off by a session that does not check it. Lists still add to the session's grants.
+
+Sources
+- A literal `hydra.searchpath` override requests a source and does not authorize it, on the
+  command line and in Compose. `authorize_from_overrides=True` changes that; False also
+  requires a grant for `--config-dir` and `--config-path` and refuses `--authorize-plugin`.
+- Only text that the command line or a `compose()` call received counts as typed. Text that
+  contains `${` never authorizes anything.
+- Policy entries use the forms of `config_search_path`, including `caller://`. Bare and
+  relative paths are errors.
+- All sources are checked before any is constructed. One message lists every refusal.
+
+Containment
+- One text rule applies to file and package sources: absolute paths and `..` that leads above
+  the root are refused before any file access. Links are followed.
+
+Plugins
+- An official plugin is recognized by its entry point, its distribution name and a minimum
+  version, from metadata alone.
+- Hydra checks the permission and the type of a plugin class before it constructs that same
+  class. The name is not resolved again.
+- Under a checked policy, a plugin module cannot register further plugins at import.
+- Hydra's control functions and classes are never configuration targets.
+
+Later changes in this series add `allowed_env_vars` (R15), `allowed_commands` (R16, R18) and
+`allowed_output_dirs` (R17). Support in the Ray and RQ launchers follows in #3652 and #3653.
+
 ## The core
 
 Most users declare their config sources once. Explicit Python declarations,

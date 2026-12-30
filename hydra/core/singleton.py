@@ -32,11 +32,11 @@ class Singleton(type):
 
     @staticmethod
     def set_state(state: Any) -> None:
-        from hydra._internal.authorization import _check_restored_bootstrap
+        from hydra._internal.authorization import _require_worker_policy
         from hydra.core.plugins import Plugins
 
         bootstrap = state.get("authorization_bootstrap")
-        _check_restored_bootstrap(bootstrap)
+        _require_worker_policy(bootstrap, "Restoring Hydra state")
         Singleton._instances = state["instances"]
         # Rebuild the Plugins singleton under the installed policy.
         Plugins.instance()._adopt(bootstrap)
