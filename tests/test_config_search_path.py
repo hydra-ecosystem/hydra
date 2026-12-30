@@ -255,21 +255,17 @@ def test_config_dir_is_a_trusted_cli_selection(tmp_path: Any) -> None:
     assert "x= 1" in out
 
 
-def test_source_grants_are_canonical_at_capture(
-    tmp_path: Any, monkeypatch: Any
-) -> None:
+def test_source_grants_are_canonical_at_capture() -> None:
     from pytest import raises
 
     from hydra._internal import authorization
     from hydra._internal.authorization import AuthorizationPolicy
     from hydra.errors import ConfigCompositionException
 
-    monkeypatch.chdir(tmp_path)
-    policy = AuthorizationPolicy(allowed_search_path_entries=["conf"])
-    monkeypatch.chdir("/")
-    with policy:
+    entries = ["pkg://a/b/", "file:///a/../conf/"]
+    with AuthorizationPolicy(allowed_search_path_entries=entries):
         granted = authorization._effective_policy().allowed_search_path_entries
-    assert granted == (authorization._source_key(str(tmp_path / "conf")),)
+    assert granted == ("pkg://a.b", authorization._source_key("/conf"))
     with raises(ConfigCompositionException, match="Invalid config source"):
         AuthorizationPolicy(allowed_search_path_entries=["pkg://a..b"])
     with raises(ConfigCompositionException, match="Invalid config source"):

@@ -16,6 +16,10 @@ and plan, and separately authorized delivery. The design baseline is committed;
 delivery readiness and implementation validation remain separate checks. Review
 history and current progress are in [supporting status](supporting/status.md).
 
+This plan covers slices 1 to 9. The revision of 2026-12 is delivered in four further pull
+requests: the revised rules for sources, links, plugins and sessions; environment variables;
+commands; and output folders. See the [design](high-level-design.md#revision-of-2026-12).
+
 ## Final public interfaces
 
 Create the regular public module `hydra/authorization.py`, exporting direct aliases

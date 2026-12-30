@@ -44,6 +44,7 @@ from hydra._internal.execution_policy import (
     _get_active_execution_policy,
     _get_os_alias_target,
     _get_resolved_target_name_for_check,
+    _get_trusted_internal_target,
     _mediate_target_result,
     _reject_protected_reference,
     _resolve_execution_whitelist,
@@ -325,7 +326,7 @@ def _resolve_target(
         resolved_name = target_name
         if isinstance(target, str):
             try:
-                target = _locate(target)
+                target = _get_trusted_internal_target(target) or _locate(target)
             except (ImportError, ValueError) as e:
                 msg = f"Error locating target '{target}'"
                 raise InstantiationException(_with_full_key(msg, full_key)) from e

@@ -220,7 +220,10 @@ def test_config_store_conversion_cannot_grant() -> None:
         value: int = field(default_factory=grant)
 
     cs = ConfigStore.instance()
-    with raises(HydraException, match="while Hydra is loading configuration"):
+    with (
+        AuthorizationPolicy(execution_whitelist=[]),
+        raises(HydraException, match="while Hydra is loading configuration"),
+    ):
         cs.store(name="grants_on_conversion", node=Grants)
     cs.store(name="plain_registration", node={"a": 1})
     assert cs.load("plain_registration.yaml").node == {"a": 1}

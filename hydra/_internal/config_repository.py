@@ -1,6 +1,8 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import copy
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from omegaconf import (
@@ -19,7 +21,8 @@ from hydra.errors import ConfigCompositionException
 from hydra.plugins.config_source import ConfigResult, ConfigSource
 
 from ..core.default_element import ConfigDefault, GroupDefault, InputDefault
-from .authorization import _authorize_source, _config_load_guard
+from .authorization import _authorize_sources, _config_load_guard, _shown
+from .config_source_path import ConfigPathOutsideRootError
 from .sources_registry import SourcesRegistry
 
 
@@ -58,17 +61,37 @@ class ConfigRepository(IConfigRepository):
         self.initialize_sources(config_search_path)
 
     def initialize_sources(self, config_search_path: ConfigSearchPath) -> None:
+        # Authorize every URI before revealing or constructing any implementation.
+        _authorize_sources(config_search_path.get_path())
         self.sources = []
         for search_path in config_search_path.get_path():
             assert search_path.path is not None
             assert search_path.provider is not None
-            # Authorize the URI before revealing or constructing its implementation.
-            _authorize_source(search_path)
             scheme = self._get_scheme(search_path.path)
             source_type = SourcesRegistry.instance().resolve(scheme)
             with _config_load_guard():
                 source = source_type(search_path.provider, search_path.path)
             self.sources.append(source)
+
+    @contextmanager
+    def _source_access(self) -> Iterator[None]:
+        with _config_load_guard():
+            try:
+                yield
+            except ConfigPathOutsideRootError as error:
+                # Hydra's own source refuses first; name the folders the user selected.
+                folders = [
+                    _shown(source.full_path())
+                    for source in self.sources
+                    if source.provider not in ("hydra", "schema")
+                ]
+                if not folders:
+                    raise
+                raise ConfigPathOutsideRootError(
+                    f"{error}\nSelected config folders: {', '.join(folders)}\n"
+                    "To use configs from another folder, add it to the config search "
+                    "path."
+                ) from None
 
     def get_schema_source(self) -> ConfigSource:
         source = self.sources[-1]  # should always be last
@@ -79,7 +102,7 @@ class ConfigRepository(IConfigRepository):
         return source
 
     def load_config(self, config_path: str) -> ConfigResult | None:
-        with _config_load_guard():
+        with self._source_access():
             return self._load_config(config_path)
 
     def _load_config(self, config_path: str) -> ConfigResult | None:
@@ -102,18 +125,18 @@ class ConfigRepository(IConfigRepository):
         return ret
 
     def group_exists(self, config_path: str) -> bool:
-        with _config_load_guard():
+        with self._source_access():
             return self._find_object_source(config_path, ObjectType.GROUP) is not None
 
     def config_exists(self, config_path: str) -> bool:
-        with _config_load_guard():
+        with self._source_access():
             return self._find_object_source(config_path, ObjectType.CONFIG) is not None
 
     def get_group_options(
         self, group_name: str, results_filter: ObjectType | None = ObjectType.CONFIG
     ) -> list[str]:
         options: list[str] = []
-        with _config_load_guard():
+        with self._source_access():
             for source in self.sources:
                 if source.is_group(config_path=group_name):
                     options.extend(
@@ -332,7 +355,7 @@ class CachingConfigRepository(IConfigRepository):
         with _config_load_guard():
             self.delegate = copy.deepcopy(delegate)
         self.cache: dict[str, ConfigResult | None] = {}
-        # Literal CLI/Compose source keys this call declared.
+        # Sources that the overrides of this call authorized.
         self._call_sources: frozenset[str] = frozenset()
 
     def get_schema_source(self) -> ConfigSource:

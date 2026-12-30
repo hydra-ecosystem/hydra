@@ -55,6 +55,18 @@ without using normal attribute access.
 Name the intended callable directly as `_target_`, or perform the dynamic
 selection in trusted Python code.
 
+## Hydra's own controls
+
+A config cannot select a function that starts, ends or replaces a Hydra session,
+changes the plugin registry, or accepts an execution whitelist. This includes
+`hydra.main`, `hydra.compose`, the initializers, `GlobalHydra`, `Plugins`,
+`Singleton.get_state`, `Singleton.set_state`, `hydra.core.utils.run_job`,
+`hydra.core.utils.configure_log` and the `hydra.authorization` API. It also includes the
+test helpers in `hydra.test_utils` and `hydra.extra`, which can run processes. The rule covers
+`instantiate()`, callbacks, nested targets, logging configuration, discovery helpers and
+aliases. It also applies on the legacy path. Call these functions from trusted Python
+code.
+
 ## Process environment mutation
 
 Targets that modify the process environment require explicit authorization.
@@ -95,7 +107,10 @@ implementation metadata. The equivalent `collections.UserString.format` and
 `format_map` methods are restricted as well. Hydra logging configuration also
 rejects the `{` format style; use `%` or `$` style instead. A configured
 formatter factory or class result that is not a `logging.Formatter` is ignored
-with a warning, leaving the handler's default formatter in place. These
+with a warning, leaving the handler's default formatter in place. A `.` property
+that replaces the formatter of a handler, or the style of a formatter, by text is an
+error. Values under `.` are plain data; Hydra does not resolve `ext://` or `cfg://` in
+them. These
 restrictions do not affect ordinary format strings used by trusted Python code
 or OmegaConf.
 

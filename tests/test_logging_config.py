@@ -21,6 +21,7 @@ from pytest import (
     fixture,
     importorskip,
     mark,
+    param,
     raises,
     warns,
 )
@@ -32,7 +33,7 @@ from hydra._internal.execution_policy import (
     UNSAFE_DISABLE_EXECUTION_CHECKS,
     _get_active_execution_whitelist,
 )
-from hydra._internal.logging_config import HydraDictConfigurator
+from hydra._internal.logging_config import HydraDictConfigurator, configure_logging
 from hydra.core.utils import configure_log
 from hydra.errors import InstantiationException
 from hydra.utils import execution_whitelist
@@ -247,7 +248,7 @@ def test_logging_uses_shared_authorization_execution_category() -> None:
     target = "tests.test_logging_config.CustomHandler"
 
     with AuthorizationPolicy(execution_whitelist=[target]):
-        with AuthorizationPolicy(plugins=replace([])):
+        with AuthorizationPolicy(allowed_plugins=replace([])):
             configure_log(config)
         assert isinstance(logging.getLogger().handlers[0], CustomHandler)
         with AuthorizationPolicy(execution_whitelist=replace([])):
@@ -1231,8 +1232,67 @@ def test_source_and_plugin_opt_outs_do_not_authorize_logging_targets() -> None:
     unsafe = UNSAFE_DISABLE_AUTHORIZATION_CHECKS
     with AuthorizationPolicy(
         allowed_search_path_entries=unsafe,
-        plugins=unsafe,
+        allowed_plugins=unsafe,
         execution_whitelist=[],
     ):
         with raises(ValueError, match="Unable to configure handler"):
             configure_log(config)
+
+
+class _AppFormatter(logging.Formatter):
+    """A formatter that the tests authorize, so that no other package is needed."""
+
+
+_APP_FORMATTER = f"{__name__}._AppFormatter"
+
+
+def _formatter_config(handler: Any = None, formatter: Any = None) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "f": {
+                "()": _APP_FORMATTER,
+                "fmt": "%(message)s",
+                **(formatter or {}),
+            }
+        },
+        "handlers": {
+            "h": {
+                "class": "logging.StreamHandler",
+                "stream": "ext://sys.stdout",
+                "formatter": "f",
+                **(handler or {}),
+            }
+        },
+        "root": {"level": "INFO", "handlers": ["h"]},
+    }
+
+
+@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.parametrize("whitelist", [None, [_APP_FORMATTER]], ids=["legacy", "checked"])
+@mark.parametrize(
+    "parts",
+    [
+        param({"handler": {".": {"formatter": "text"}}}, id="handler-formatter"),
+        param({"handler": {".": {"formatter": ""}}}, id="empty-formatter"),
+        param({"handler": {".": {"formatter": "ext://sys.stdout"}}}, id="not-resolved"),
+        param({"formatter": {".": {"_style": "text"}}}, id="formatter-style"),
+    ],
+)
+def test_property_cannot_replace_a_formatter_by_text(
+    parts: Any, whitelist: Any
+) -> None:
+    with raises(ValueError, match="is not a logging.Formatter"):
+        configure_logging(_formatter_config(**parts), whitelist)
+
+
+def test_logging_properties_stay_plain_data() -> None:
+    properties = {"note": "ext://sys.stdout", "other": "cfg://root.level"}
+    configure_logging(_formatter_config(handler={".": properties}), [_APP_FORMATTER])
+    handler = cast(Any, logging.getLogger().handlers[-1])
+    assert (handler.note, handler.other) == ("ext://sys.stdout", "cfg://root.level")
+    assert isinstance(handler.formatter, logging.Formatter)
+    # The unsafe value keeps its meaning.
+    text = _formatter_config(handler={".": {"formatter": "text"}})
+    configure_logging(text, UNSAFE_DISABLE_EXECUTION_CHECKS)

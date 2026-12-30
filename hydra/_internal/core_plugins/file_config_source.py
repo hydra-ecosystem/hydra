@@ -5,7 +5,7 @@ import os
 from omegaconf import OmegaConf
 
 from hydra._internal.config_source_path import (
-    ConfigPathOutsideRootError,
+    is_config_path_name,
     resolve_file_path,
 )
 from hydra.core.object_type import ObjectType
@@ -17,7 +17,8 @@ class FileConfigSource(ConfigSource):
         if path.find("://") == -1:
             path = f"{self.scheme()}://{path}"
         super().__init__(provider=provider, path=path)
-        self._root = os.path.realpath(self.path)
+        # Open the folder that a source grant names; the grant check does not follow links.
+        self._root = os.path.abspath(self.path)
 
     @staticmethod
     def scheme() -> str:
@@ -59,18 +60,14 @@ class FileConfigSource(ConfigSource):
         files: list[str] = []
         full_path = resolve_file_path(self._root, config_path)
         for file in os.listdir(full_path):
-            if file in ("__pycache__", "__init__.py"):
+            if file in ("__pycache__", "__init__.py") or not is_config_path_name(file):
                 continue
             file_path = os.path.join(config_path, file)
             for object_type, check in (
                 (ObjectType.GROUP, self.is_group),
                 (ObjectType.CONFIG, self.is_config),
             ):
-                try:
-                    matches = check(file_path)
-                except ConfigPathOutsideRootError:
-                    break
-                if matches and (
+                if check(file_path) and (
                     results_filter is None or results_filter == object_type
                 ):
                     name = (

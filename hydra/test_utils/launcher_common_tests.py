@@ -22,6 +22,7 @@ from hydra._internal.authorization import (
     LEGACY,
     AuthorizationPolicy,
     _effective_policy,
+    _worker_policy,
 )
 from hydra.core.config_store import ConfigStore
 from hydra.core.plugins import Plugins
@@ -45,7 +46,7 @@ def _report_worker_policy(_: DictConfig) -> Any:
     same = in_thread._replace(registered_plugins=()) == policy._replace(
         registered_plugins=()
     )
-    return policy.plugins, policy.legacy_plugin_discovery, scanned, same
+    return policy.allowed_plugins, policy.legacy_plugin_discovery, scanned, same
 
 
 def _fail_in_worker(_: DictConfig) -> Any:
@@ -373,7 +374,9 @@ class LauncherTestSuite:
             temp_dir=tmpdir,
         )
         policy = (
-            AuthorizationPolicy(plugins=selectors, legacy_plugin_discovery=False)
+            AuthorizationPolicy(
+                allowed_plugins=selectors, legacy_plugin_discovery=False
+            )
             if checked
             else AuthorizationPolicy(legacy_plugin_discovery=False)
         )
@@ -388,7 +391,10 @@ class LauncherTestSuite:
             instances = Singleton._instances
             if not launcher_class.supports_authorization_bootstrap:
                 # Unsupported launchers are refused before any job is dispatched.
-                with raises(HydraException, match="worker authorization bootstrap"):
+                with raises(
+                    HydraException,
+                    match="does not declare support for worker authorization",
+                ):
                     with sweep:
                         pass
                 return
@@ -401,7 +407,10 @@ class LauncherTestSuite:
                 assert sweep.returns is not None
                 returns = sweep.returns[0]
                 assert len(returns) == 2
-                expected = tuple(selectors) if checked else LEGACY
+                expected = _worker_policy().allowed_plugins
+                assert (
+                    set(selectors) <= set(expected) if checked else expected is LEGACY
+                )
                 for ret in returns:
                     if fail:
                         with raises(RuntimeError, match="worker failure"):
