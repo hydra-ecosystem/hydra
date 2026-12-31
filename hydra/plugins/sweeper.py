@@ -8,6 +8,7 @@ from typing import Any, Sequence
 
 from omegaconf import DictConfig
 
+from hydra._internal.authorization import _authorize_env
 from hydra.types import HydraContext, TaskFunction
 
 from .launcher import Launcher
@@ -55,6 +56,7 @@ class Sweeper(Plugin):
         assert self.config is not None
         assert self.hydra_context is not None
         for overrides in batch:
-            self.hydra_context.config_loader.load_sweep_config(
+            config = self.hydra_context.config_loader.load_sweep_config(
                 master_config=self.config, sweep_overrides=list(overrides)
             )
+            _authorize_env(config.hydra.job.env_set)

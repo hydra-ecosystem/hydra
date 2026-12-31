@@ -75,6 +75,10 @@ has no permission.
 
 - [Official plugins](/docs/advanced/authorization#official-plugins) need no permission
   from the listed version on. Upgrade them together with Hydra.
+- `hydra.job.env_set` needs a permission for each
+  [variable](/docs/advanced/authorization#environment-variables), and the Submitit launcher
+  for each [command](/docs/advanced/authorization#commands) in its settings.
+- Expressions of the Ax sweeper can only have names, numbers, `+ - * /`, `<=` and `>=`.
 - Under a checked policy, a `hydra.searchpath` entry from a config file or an override
   needs a grant in `allowed_search_path_entries`. An application can
   [trust its command line](/docs/advanced/authorization#command-line) instead.

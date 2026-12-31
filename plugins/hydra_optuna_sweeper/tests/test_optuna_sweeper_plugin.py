@@ -4,6 +4,7 @@ import math
 import os
 import sys
 import warnings
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch, sentinel
@@ -11,6 +12,8 @@ from unittest.mock import patch, sentinel
 import numpy
 import optuna
 from hydra import compose, initialize
+from hydra._internal.authorization import AuthorizationLegacyWarning, _start_invocation
+from hydra.authorization import AuthorizationPolicy
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.core.override_parser.types import RangeSweep
 from hydra.core.plugins import Plugins
@@ -19,6 +22,7 @@ from hydra.plugins.sweeper import Sweeper
 from hydra.test_utils.test_utils import (
     TSweepRunner,
     chdir_plugin_root,
+    check_config_text_is_not_code,
     run_process,
     run_python_script,
 )
@@ -32,13 +36,15 @@ from optuna.distributions import (
 )
 from pytest import mark, param, raises, warns
 
-from hydra_plugins.hydra_optuna_sweeper import _impl
+from hydra_plugins.hydra_optuna_sweeper import _impl, optuna_sweeper
 from hydra_plugins.hydra_optuna_sweeper.config import (
     CmaEsSamplerConfig,
     GridSamplerConfig,
     MOTPESamplerConfig,
     NSGAIIISamplerConfig,
     NSGAIISamplerConfig,
+    OptunaSweeperConf,
+    RandomSamplerConfig,
     TPESamplerConfig,
 )
 from hydra_plugins.hydra_optuna_sweeper.optuna_sweeper import OptunaSweeper
@@ -731,3 +737,116 @@ def test_example_with_removed_motpe(
     out, err = run_process(cmd, print_error=False, raise_exception=False)
     assert "motpe" in err
     assert "sampler was removed in Optuna 4.0" in err
+
+
+CMA_ES = "optuna.samplers.CmaEsSampler"
+
+
+def _sweeper(sampler: Any, storage: Any) -> Any:
+    return OptunaSweeper(
+        sampler=OmegaConf.create(sampler),
+        direction="minimize",
+        storage=storage,
+        study_name=None,
+        n_trials=1,
+        n_jobs=1,
+        max_failure_rate=0.0,
+        custom_search_space=None,
+        params=None,
+    )
+
+
+@mark.parametrize(
+    "sampler",
+    [
+        {"_target_": CMA_ES},
+        {
+            "_target_": "optuna.samplers.QMCSampler",
+            "independent_sampler": {"_target_": CMA_ES},
+        },
+    ],
+    ids=["direct", "nested"],
+)
+def test_cma_es_with_a_storage_needs_permission(
+    sampler: Any, tmp_path: Path, hydra_restore_singletons: Any
+) -> None:
+    storage = f"sqlite:///{(tmp_path / 'db').as_posix()}"
+    checked = AuthorizationPolicy(execution_whitelist=[])
+    with checked, warnings.catch_warnings():
+        warnings.simplefilter("ignore", optuna.exceptions.ExperimentalWarning)
+        _sweeper(sampler, None)
+        with raises(InstantiationException, match="need permission"):
+            _sweeper(sampler, storage)
+        other = {"_target_": "optuna.samplers._cmaes.CmaEsSampler"}
+        with raises(InstantiationException, match="need permission"):
+            _sweeper(other, storage)
+        with AuthorizationPolicy(execution_whitelist=[CMA_ES]):
+            _sweeper(sampler, storage)
+    # Hydra 1.4 only warns when nothing is checked, once for each invocation.
+    _start_invocation()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _sweeper(sampler, storage)
+        with raises(InstantiationException, match="CmaEsSamplerNope"):
+            _sweeper({"_target_": f"{CMA_ES}Nope"}, storage)
+    found = [w for w in caught if w.category is AuthorizationLegacyWarning]
+    assert len(found) == 1 and CMA_ES in str(found[0].message)
+
+
+def test_sampler_that_changes_between_two_reads(
+    tmp_path: Path, hydra_restore_singletons: Any
+) -> None:
+    names = iter(["optuna.samplers.RandomSampler", *[CMA_ES] * 9])
+    OmegaConf.register_resolver("next_sampler", lambda: next(names), replace=True)
+    try:
+        _start_invocation()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            sweeper = _sweeper({"_target_": "${next_sampler:}"}, "sqlite://")
+    finally:
+        OmegaConf.clear_resolver("next_sampler")
+    warned = any(w.category is AuthorizationLegacyWarning for w in caught)
+    created = type(sweeper.sweeper.sampler).__name__
+    assert warned or created != "CmaEsSampler"
+
+
+def test_other_samplers_need_no_permission(hydra_restore_singletons: Any) -> None:
+    names = {name for name in optuna.samplers.__all__ if not name.startswith("Base")}
+    parts = optuna.samplers.nsgaii.__all__
+    expected = {f"optuna.samplers.{n}" for n in names if n != "nsgaii"}
+    expected |= {
+        f"optuna.samplers.nsgaii.{n}" for n in parts if not n.startswith("Base")
+    }
+    # PolynomialMutation is new in Optuna 5.
+    known = {n for n in optuna_sweeper._SAMPLERS if n.startswith("optuna.")}
+    assert expected - {CMA_ES} <= known
+    with AuthorizationPolicy.strict():
+        for config in (TPESamplerConfig, RandomSamplerConfig, NSGAIISamplerConfig):
+            _sweeper(OmegaConf.structured(config), "sqlite://")
+        with raises(InstantiationException, match="need permission"):
+            _sweeper({"_target_": "optuna.samplers.BaseSampler"}, None)
+
+
+def test_config_text_is_not_code(tmp_path: Path) -> None:
+    sweeper = "hydra.sweeper"
+    texts = [
+        f.name
+        for f in fields(OptunaSweeperConf)
+        if f.name not in ("_target_", "defaults", "params", "sampler")
+    ]
+    check_config_text_is_not_code(
+        tmp_path,
+        ["hydra/sweeper=optuna", f"{sweeper}.n_trials=2", "+x=choice(1,2)"],
+        settings=[
+            *(f"{sweeper}.{name}" for name in texts),
+            f"{sweeper}.params.y",
+            f"{sweeper}.sampler._target_",
+            f"{sweeper}.sampler.constraints_func",
+        ],
+        nested=[
+            f"{sweeper}.storage",
+            f"{sweeper}.direction",
+            f"{sweeper}.sampler",
+            f"{sweeper}.sampler.constraints_func",
+        ],
+    )

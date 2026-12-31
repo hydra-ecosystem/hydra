@@ -22,7 +22,7 @@ from hydra.types import HydraContext, TaskFunction
 from omegaconf import DictConfig, OmegaConf
 
 from ._earlystopper import EarlyStopper
-from .config import AxConfig, ClientConfig, ExperimentConfig
+from .config import AxConfig, ClientConfig, ExperimentConfig, check_expression
 
 log = logging.getLogger(__name__)
 
@@ -181,7 +181,15 @@ class CoreAxSweeper(Sweeper):
         self.hydra_context: HydraContext | None = None
 
         self.job_results = None
-        self.experiment: ExperimentConfig = ax_config.experiment
+        # Plain text, so that what is checked here is what Ax gets.
+        experiment: Any = OmegaConf.to_container(
+            OmegaConf.structured(ax_config.experiment), resolve=True
+        )
+        check_expression("objective_name", experiment["objective_name"])
+        for key in ("parameter_constraints", "outcome_constraints"):
+            for constraint in experiment[key] or ():
+                check_expression(key, constraint)
+        self.experiment = ExperimentConfig(**experiment)
         self.early_stopper: EarlyStopper = EarlyStopper(
             max_epochs_without_improvement=ax_config.early_stop.max_epochs_without_improvement,
             epsilon=ax_config.early_stop.epsilon,

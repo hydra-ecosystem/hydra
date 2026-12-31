@@ -105,6 +105,35 @@ running Hydra:
 python foo.py --multirun hydra/launcher=submitit_slurm hydra.launcher.python=/opt/venv/bin/python
 ```
 
+### Commands
+
+These settings are commands. Each entry needs a
+[permission of the application](../advanced/authorization.md#commands):
+
+| Setting | Entry in `allowed_commands` |
+| --- | --- |
+| `python` | its text |
+| each line of `setup` | its text |
+| each item of `srun_args` | `["--qos=high"]`, or its shell text |
+| each entry of `additional_parameters` | `["--mail-user=me@example.com"]`, with `-` instead of `_` in the name |
+
+```python
+AuthorizationPolicy(
+    allowed_commands=[
+        "/opt/venv/bin/python",
+        "module load cuda",
+        ["--mail-user=me@example.com"],
+    ]
+)
+```
+
+A permission is for the text, whichever of these settings has it. The commands run in the
+`bash` script of the Slurm job. Hydra 1.4 warns by default when a
+permission is missing, and Hydra 1.5 starts no job. All other text settings are options of
+`sbatch`. They need no permission and must not contain a line break.
+
+### More information
+
 For more details, including descriptions for each parameter, check out the <GithubLink to="plugins/hydra_submitit_launcher/hydra_plugins/hydra_submitit_launcher/config.py">config file</GithubLink>.
 You can also check the [Submitit documentation](https://github.com/facebookincubator/submitit).
 
