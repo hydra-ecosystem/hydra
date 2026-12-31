@@ -16,6 +16,7 @@ from hydra._internal.core_plugins.importlib_resources_config_source import (
     ImportlibResourcesConfigSource,
 )
 from hydra._internal.core_plugins.structured_config_source import StructuredConfigSource
+from hydra.authorization import AuthorizationPolicy
 from hydra.core.config_store import ConfigStore
 from hydra.core.default_element import GroupDefault, InputDefault
 from hydra.core.object_type import ObjectType
@@ -435,9 +436,12 @@ def test_config_module_import_cannot_register_plugins(
         "ConfigStore.instance().store(name='stored_by_import', node={'a': 1})\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
-    with warns(UserWarning, match="Error importing registers_plugin_cfg"):
+    source = "structured://registers_plugin_cfg"
+    checked = AuthorizationPolicy(allowed_search_path_entries=[source])
+    with checked, warns(UserWarning, match="Error importing registers_plugin_cfg"):
         with raises(HydraException, match="Cannot register a plugin while Hydra"):
-            ConfigRepository(_search_path("structured://registers_plugin_cfg"))
+            ConfigRepository(_search_path(source))
+    ConfigRepository(_search_path(source))  # allowed when nothing is checked
     repo = ConfigRepository(_search_path("structured://stores_config_cfg"))
     assert repo.config_exists("stored_by_import")
 
@@ -532,5 +536,6 @@ def test_caching_repository_copies_sources_under_the_guard(
     repo = ConfigRepository(
         create_config_search_path_from_sources([f"scoped://{tmp_path}"])
     )
-    with raises(HydraException, match="Cannot register a plugin while Hydra"):
+    checked = AuthorizationPolicy(execution_whitelist=[])
+    with checked, raises(HydraException, match="Cannot register a plugin while Hydra"):
         CachingConfigRepository(repo)

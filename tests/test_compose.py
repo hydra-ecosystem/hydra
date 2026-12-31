@@ -93,17 +93,16 @@ def test_initialization_state_transport_excludes_local_rollback(
     classes = dict(plugins.class_name_to_class)
     with initialize(config_path=None):
         local_hydra = GlobalHydra.instance()
-        frame = local_hydra._initialization_frame
+        session = local_hydra._session
         state = cloudpickle.loads(cloudpickle.dumps(Singleton.get_state()))
-        assert local_hydra._initialization_frame is frame
-        assert frame is not None
-        assert not frame._closed
+        assert local_hydra._session is session
+        assert session is not None and not session.ended
 
-    assert frame._closed
+    assert session.ended
     assert Plugins.instance() is plugins
     assert plugins.class_name_to_class == classes
     Singleton.set_state(state)
-    assert GlobalHydra.instance()._initialization_frame is None
+    assert GlobalHydra.instance()._session is None
     assert compose(overrides=["+transported=true"]).transported is True
     GlobalHydra.instance().clear()
     assert not GlobalHydra.instance().is_initialized()

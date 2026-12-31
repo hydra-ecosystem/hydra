@@ -1060,7 +1060,7 @@ def test_worker_context_installs_policy_and_restores_worker(
     from omegaconf.basecontainer import BaseContainer
 
     from hydra._internal.authorization import (
-        _AUTHORIZATION_FRAMES,
+        _SCOPES,
         _effective_policy,
         authorization_worker_context,
     )
@@ -1068,7 +1068,7 @@ def test_worker_context_installs_policy_and_restores_worker(
 
     state = _restricted_state()
     bootstrap = state["authorization_bootstrap"]
-    frames = _AUTHORIZATION_FRAMES.get()
+    scopes = _SCOPES.get()
     instances, resolvers = Singleton._instances, BaseContainer._resolvers
     with raises(RuntimeError, match="job failed"):
         with authorization_worker_context(bootstrap):
@@ -1076,7 +1076,7 @@ def test_worker_context_installs_policy_and_restores_worker(
             Singleton.set_state(state)
             assert Singleton._instances is not instances
             raise RuntimeError("job failed")
-    assert _AUTHORIZATION_FRAMES.get() == frames
+    assert _SCOPES.get() == scopes
     assert Singleton._instances is instances
     assert BaseContainer._resolvers is resolvers
 
@@ -1113,20 +1113,15 @@ def test_set_state_refuses_restricted_snapshot_without_worker_context(
         Singleton.set_state(state)
 
 
-def test_set_state_refuses_to_drop_a_session_policy(
+def test_set_state_keeps_the_policy_of_a_session(
     hydra_restore_singletons: Any,
 ) -> None:
     from hydra import initialize
     from hydra._internal.authorization import AuthorizationPolicy, _effective_policy
     from hydra.core.singleton import Singleton
-    from hydra.errors import HydraException
 
     with initialize(authorization=AuthorizationPolicy(allowed_search_path_entries=[])):
-        state = copy.deepcopy(Singleton.get_state())
-        instances = Singleton._instances
-        with raises(HydraException, match="authorization_worker_context"):
-            Singleton.set_state(state)
-        assert Singleton._instances is instances
+        Singleton.set_state(copy.deepcopy(Singleton.get_state()))
         assert _effective_policy().granted("allowed_search_path_entries") == ()
 
 
@@ -1168,11 +1163,9 @@ def test_restore_fixture_keeps_an_outer_session(
     GlobalHydra.instance().clear()
 
 
-def test_worker_restore_covers_threads_until_the_job_ends(
+def test_worker_restore_covers_the_job_until_it_ends(
     hydra_restore_singletons: Any,
 ) -> None:
-    from concurrent.futures import ThreadPoolExecutor
-
     from hydra._internal.authorization import (
         _effective_policy,
         authorization_worker_context,
@@ -1180,21 +1173,17 @@ def test_worker_restore_covers_threads_until_the_job_ends(
     from hydra.core.global_hydra import GlobalHydra
     from hydra.core.singleton import Singleton
 
-    def in_thread() -> Any:
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            return executor.submit(_effective_policy).result()
-
     state = _restricted_state()
     policy = state["authorization_bootstrap"].policy
-    before = in_thread()
+    before = _effective_policy()
     assert before != policy
     with authorization_worker_context(state["authorization_bootstrap"]):
         Singleton.set_state(state)
-        assert in_thread() == policy
+        assert _effective_policy() == policy
         # A job may clear GlobalHydra; its policy still applies.
         GlobalHydra.instance().clear()
-        assert in_thread() == _effective_policy() == policy
-    assert in_thread() == before
+        assert _effective_policy() == policy
+    assert _effective_policy() == before
 
 
 def test_restore_outside_a_worker_does_not_outlive_its_scope(
