@@ -437,11 +437,22 @@ def test_alias_expanded_searchpath_cannot_grant(tmp_path: Path) -> None:
         {"hydra": {"aliases": {"sp": "hydra.searchpath"}}}, tmp_path / "primary.yaml"
     )
     extra = str(tmp_path / "extra")
-    with AuthorizationPolicy(allowed_search_path_entries=replace([])):
-        loader(tmp_path).load_configuration(
-            "primary", [f"hydra.searchpath=[{extra}]"], RunMode.RUN
+
+    def load(override: str) -> None:
+        loader(tmp_path)._load_configuration(
+            "primary",
+            [override],
+            RunMode.RUN,
+            from_shell=True,
+            validate_sweep_overrides=True,
+            skip_missing_defaults=False,
+            activate_config_repository=False,
+            typed_overrides=True,
         )
+
+    with AuthorizationPolicy(
+        allowed_search_path_entries=replace([]), authorize_from_overrides=True
+    ):
+        load(f"hydra.searchpath=[{extra}]")
         with pytest.raises(ConfigCompositionException, match="is not authorized"):
-            loader(tmp_path).load_configuration(
-                "primary", [f"sp=[{extra}]"], RunMode.RUN
-            )
+            load(f"sp=[{extra}]")

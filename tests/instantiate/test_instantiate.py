@@ -3593,11 +3593,7 @@ def test_execution_whitelist_context_reset_replaces_outer_context() -> None:
         assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
 
 
-_AUTHORIZATION_FIELDS = (
-    "allowed_search_path_entries",
-    "plugins",
-    "execution_whitelist",
-)
+_AUTHORIZATION_FIELDS = tuple(authorization._GRANT_FIELDS)
 
 
 def _active(field: str) -> Any:
@@ -3609,34 +3605,47 @@ def _policy(**fields: Any) -> AuthorizationPolicy:
 
 
 def _grants(field: str, *names: str) -> tuple[str, ...]:
-    """Expected stored grants: source entries are kept as canonical source keys."""
-    if field == "allowed_search_path_entries":
-        return tuple(authorization._source_key(name) for name in names)
-    return names
+    """Expected stored grants, in their canonical form."""
+    normalize = authorization._GRANT_FIELDS[field].normalize
+    return tuple(normalize(field, name) for name in _names(field, *names))
+
+
+def _names(field: str, *names: str) -> list[str]:
+    """Names in the form that a policy field accepts."""
+    prefix = "pkg://" if field == "allowed_search_path_entries" else ""
+    return [prefix + name for name in names]
+
+
+def _defaults(field: str) -> tuple[Any, ...]:
+    return authorization._GRANT_FIELDS[field].default_grants
 
 
 @mark.parametrize("field", _AUTHORIZATION_FIELDS)
 def test_authorization_lists_add_and_replace_one_category(field: str) -> None:
     other = next(name for name in _AUTHORIZATION_FIELDS if name != field)
-    with _policy(**{field: ["a.b", "c.d"], other: ["x.y"]}):
-        with _policy(**{field: ["e.f", "a.b"]}):
-            assert _active(field) == _grants(field, "a.b", "c.d", "e.f")
+    with _policy(**{field: _names(field, "a.b", "c.d"), other: _names(other, "x.y")}):
+        with _policy(**{field: _names(field, "e.f", "a.b")}):
+            combined = _defaults(field) + _grants(field, "a.b", "c.d", "e.f")
+            assert _active(field) == combined
             with _policy(**{field: []}):
-                assert _active(field) == _grants(field, "a.b", "c.d", "e.f")
+                assert _active(field) == combined
             with _policy(**{field: authorization.replace([])}):
                 assert _active(field) == ()
-                assert _active(other) == _grants(other, "x.y")
-            with _policy(**{field: authorization.replace(["g.h"])}):
+                assert _active(other) == _defaults(other) + _grants(other, "x.y")
+                with _policy(**{field: _names(field, "i.j")}):
+                    # Replacing dropped the default grants for good.
+                    assert _active(field) == _grants(field, "i.j")
+            with _policy(**{field: authorization.replace(_names(field, "g.h"))}):
                 assert _active(field) == _grants(field, "g.h")
-        assert _active(field) == _grants(field, "a.b", "c.d")
+        assert _active(field) == _defaults(field) + _grants(field, "a.b", "c.d")
     assert _active(field) is authorization.LEGACY
 
 
 @mark.parametrize("field", _AUTHORIZATION_FIELDS)
 def test_authorization_list_under_legacy_enables_checks(field: str) -> None:
     with _policy(**{field: []}):
-        assert _active(field) == ()
-    with _policy(**{field: ["a.b"]}):
+        assert _active(field) == _defaults(field)
+    with _policy(**{field: _names(field, "a.b")}):
         with _policy(**{field: authorization.LEGACY}):
             assert _active(field) is authorization.LEGACY
 
@@ -3646,11 +3655,11 @@ def test_authorization_unsafe_value_follows_category_rules(field: str) -> None:
     unsafe = authorization.UNSAFE_DISABLE_AUTHORIZATION_CHECKS
     with _policy(**{field: unsafe}):
         assert _active(field) is unsafe
-        with _policy(**{field: ["a.b"]}):
+        with _policy(**{field: _names(field, "a.b")}):
             assert _active(field) is unsafe
         with _policy(**{field: None}):
             assert _active(field) is unsafe
-        with _policy(**{field: authorization.replace(["a.b"])}):
+        with _policy(**{field: authorization.replace(_names(field, "a.b"))}):
             assert _active(field) == _grants(field, "a.b")
     assert _active(field) is authorization.LEGACY
 
@@ -3668,8 +3677,12 @@ def test_authorization_shared_unsafe_value_is_execution_constant() -> None:
 @mark.parametrize(
     "kwargs, match",
     [
-        param({"plugins": "a.b"}, "expected a sequence of strings", id="bare-string"),
-        param({"plugins": [""]}, "nonempty string", id="empty-entry"),
+        param(
+            {"allowed_plugins": "a.b"},
+            "expected a sequence of strings",
+            id="bare-string",
+        ),
+        param({"allowed_plugins": [""]}, "nonempty string", id="empty-entry"),
         param({"allowed_search_path_entries": [1]}, "nonempty string", id="non-str"),
         param({"legacy_plugin_discovery": "yes"}, "None or a bool", id="discovery"),
     ],
@@ -3704,21 +3717,22 @@ def test_authorization_execution_field_is_the_execution_whitelist() -> None:
             assert _active("execution_whitelist") == ()
             with raises(InstantiationException, match="not in the Hydra execution"):
                 _instantiate2.instantiate(cfg)
-        with AuthorizationPolicy(plugins=authorization.replace([])):
+        with AuthorizationPolicy(allowed_plugins=authorization.replace([])):
             assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
     with execution_whitelist(None, reset=True):
         assert _active("execution_whitelist") is authorization.LEGACY
 
 
-def test_authorization_release_1_5_defaults_to_checked_empty_grants(
+def test_authorization_release_1_5_defaults_to_checked_default_grants(
     monkeypatch: MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(authorization, "_release_rejects_legacy", lambda: True)
     unsafe = authorization.UNSAFE_DISABLE_AUTHORIZATION_CHECKS
-    assert authorization._effective_policy()[:3] == ((), (), ())
+    for name in _AUTHORIZATION_FIELDS:
+        assert _active(name) == _defaults(name)
     assert execution_policy._get_active_execution_whitelist() == ()
-    with raises(HydraException, match="LEGACY is not supported for plugins"):
-        AuthorizationPolicy(plugins=authorization.LEGACY)
+    with raises(HydraException, match="LEGACY is not supported for allowed_plugins"):
+        AuthorizationPolicy(allowed_plugins=authorization.LEGACY)
     with raises(HydraException, match="LEGACY is not supported"):
         execution_whitelist(None, reset=True)
     with AuthorizationPolicy(allowed_search_path_entries=unsafe):
@@ -3726,17 +3740,18 @@ def test_authorization_release_1_5_defaults_to_checked_empty_grants(
 
 
 def test_authorization_policy_contexts_nest_reuse_and_do_not_leak() -> None:
-    policy = AuthorizationPolicy(plugins=["a.b"])
+    policy = AuthorizationPolicy(allowed_plugins=["a.b"])
+    granted = (*_defaults("allowed_plugins"), "a.b")
     with policy:
         with policy:
-            assert _active("plugins") == ("a.b",)
-        assert _active("plugins") == ("a.b",)
+            assert _active("allowed_plugins") == granted
+        assert _active("allowed_plugins") == granted
         copied = contextvars.copy_context()
-    assert _active("plugins") is authorization.LEGACY
-    assert copied.run(lambda: _active("plugins")) == ("a.b",)
-    copied.run(lambda: AuthorizationPolicy(plugins=["c.d"]).__enter__())
-    assert copied.run(lambda: _active("plugins")) == ("a.b", "c.d")
-    assert _active("plugins") is authorization.LEGACY
+    assert _active("allowed_plugins") is authorization.LEGACY
+    assert copied.run(lambda: _active("allowed_plugins")) == granted
+    copied.run(lambda: AuthorizationPolicy(allowed_plugins=["c.d"]).__enter__())
+    assert copied.run(lambda: _active("allowed_plugins")) == (*granted, "c.d")
+    assert _active("allowed_plugins") is authorization.LEGACY
 
 
 def test_authorization_config_load_guard_rejects_grant_making_entry() -> None:
@@ -3744,15 +3759,15 @@ def test_authorization_config_load_guard_rejects_grant_making_entry() -> None:
     with AuthorizationPolicy(execution_whitelist=["tests.instantiate.*"]):
         with authorization._config_load_guard():
             for policy in (
-                AuthorizationPolicy(plugins=["a.b"]),
+                AuthorizationPolicy(allowed_plugins=["a.b"]),
                 execution_whitelist("tests.instantiate.*"),
             ):
                 with raises(HydraException, match="while Hydra is loading"):
                     policy.__enter__()
             assert _active("execution_whitelist") == ("tests.instantiate.*",)
             assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
-        with AuthorizationPolicy(plugins=["a.b"]):
-            assert _active("plugins") == ("a.b",)
+        with AuthorizationPolicy(allowed_plugins=["a.b"]):
+            assert "a.b" in _active("allowed_plugins")
 
 
 @mark.parametrize(
@@ -3787,27 +3802,27 @@ def test_authorization_replace_values_copy_and_pickle() -> None:
 def test_authorization_shared_unsafe_value_names_shared_constant() -> None:
     unsafe = authorization.UNSAFE_DISABLE_AUTHORIZATION_CHECKS
     assert repr(unsafe) == "UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
-    assert repr(AuthorizationPolicy(plugins=unsafe)) == (
-        "AuthorizationPolicy(plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS)"
+    assert repr(AuthorizationPolicy(allowed_plugins=unsafe)) == (
+        "AuthorizationPolicy(allowed_plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS)"
     )
 
 
 def test_authorization_frames_are_immutable_values() -> None:
-    with AuthorizationPolicy(plugins=["a.b"]):
+    with AuthorizationPolicy(allowed_plugins=["a.b"]):
         (frame,) = authorization._AUTHORIZATION_FRAMES.get()
         with raises(AttributeError):
-            frame.delta = authorization._Delta()  # type: ignore[misc]
+            frame.delta = authorization._delta()  # type: ignore[misc]
         with raises(AttributeError):
             frame.identity.payload = 1  # type: ignore[attr-defined]
 
 
 def test_authorization_contexts_restore_after_exceptions() -> None:
-    with AuthorizationPolicy(plugins=["a.b"]):
+    with AuthorizationPolicy(allowed_plugins=["a.b"]):
         with raises(RuntimeError, match="inner"):
-            with AuthorizationPolicy(plugins=authorization.replace([])):
+            with AuthorizationPolicy(allowed_plugins=authorization.replace([])):
                 with execution_whitelist([], reset=True):
                     raise RuntimeError("inner")
-        assert _active("plugins") == ("a.b",)
+        assert "a.b" in _active("allowed_plugins")
         assert _active("execution_whitelist") is authorization.LEGACY
     assert authorization._AUTHORIZATION_FRAMES.get() == ()
 
@@ -3816,8 +3831,10 @@ def test_authorization_state_is_protected_implementation_state() -> None:
     policy = execution_policy._capture_execution_policy()
     assert authorization._AUTHORIZATION_FRAMES in policy.protected_objects
     assert authorization._CONFIG_LOAD_GUARD in policy.protected_objects
+    assert authorization._SESSIONS in policy.protected_objects
+    assert authorization._NATIVE_SESSIONS in policy.protected_objects
     for value in (
-        AuthorizationPolicy(plugins=["a.b"]),
+        AuthorizationPolicy(allowed_plugins=["a.b"]),
         authorization.replace(["a.b"]),
         authorization._effective_policy(),
         execution_whitelist("tests.instantiate.*"),
@@ -7673,7 +7690,7 @@ def test_non_callable_mock_configuration_can_be_authorized(
 
 
 def _activate_policy() -> int:
-    with AuthorizationPolicy(plugins=["x"]):
+    with AuthorizationPolicy(allowed_plugins=["x"]):
         return 1
 
 
@@ -7686,8 +7703,11 @@ class _GrantsOnConversion:
 def test_instantiate_structured_conversion_cannot_grant() -> None:
     from hydra.utils import instantiate
 
-    with raises(HydraException, match="while Hydra is loading configuration"):
-        instantiate(_GrantsOnConversion, _execution_whitelist_="builtins.dict")
+    with (
+        execution_whitelist("builtins.dict"),
+        raises(HydraException, match="while Hydra is loading configuration"),
+    ):
+        instantiate(_GrantsOnConversion)
     # Authorized target execution is not config conversion.
     with execution_whitelist(f"{__name__}._activate_policy"):
         assert instantiate({"_target_": f"{__name__}._activate_policy"}) == 1
@@ -7710,5 +7730,8 @@ def test_instantiate_nested_conversion_cannot_grant() -> None:
 
     outer = OmegaConf.structured(_OuterWithOptionalInner)
     # Merging the override expands the None-typed node and runs its factories.
-    with raises(HydraException, match="while Hydra is loading configuration"):
-        instantiate(outer, inner={"v": 2}, _execution_whitelist_="builtins.dict")
+    with (
+        execution_whitelist("builtins.dict"),
+        raises(HydraException, match="while Hydra is loading configuration"),
+    ):
+        instantiate(outer, inner={"v": 2})

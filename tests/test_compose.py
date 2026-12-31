@@ -77,6 +77,7 @@ def test_initialization_state_transport_excludes_local_rollback(
 
     from pytest import importorskip
 
+    from hydra._internal.authorization import _SESSIONS
     from hydra.core.plugins import Plugins
     from hydra.core.singleton import Singleton
     from hydra.plugins.search_path_plugin import SearchPathPlugin
@@ -93,17 +94,16 @@ def test_initialization_state_transport_excludes_local_rollback(
     classes = dict(plugins.class_name_to_class)
     with initialize(config_path=None):
         local_hydra = GlobalHydra.instance()
-        frame = local_hydra._initialization_frame
+        (session,) = _SESSIONS
         state = cloudpickle.loads(cloudpickle.dumps(Singleton.get_state()))
-        assert local_hydra._initialization_frame is frame
-        assert frame is not None
-        assert not frame._closed
+        assert GlobalHydra.instance() is local_hydra
+        assert _SESSIONS == [session]
 
-    assert frame._closed
+    assert _SESSIONS == []
     assert Plugins.instance() is plugins
     assert plugins.class_name_to_class == classes
     Singleton.set_state(state)
-    assert GlobalHydra.instance()._initialization_frame is None
+    assert _SESSIONS == []
     assert compose(overrides=["+transported=true"]).transported is True
     GlobalHydra.instance().clear()
     assert not GlobalHydra.instance().is_initialized()
@@ -218,7 +218,7 @@ def test_refused_nested_initialization_preserves_outer(
 
 
 @mark.parametrize(
-    "version_base", ["1.0", "1.1", "1.2", "1.2.0", "1.2.0.dev2", "1.2.0rc1"]
+    "version_base", ["1.0", "1.1", "1.2", "1.2.0", "1.2.0.dev2", "1.2.0rc1", "1.2.0a1"]
 )
 def test_initialize_old_version_base(
     hydra_restore_singletons: Any, version_base: str
@@ -258,7 +258,7 @@ def test_initialize_hydra_version_string_base(
 
 @mark.parametrize(
     "version_base",
-    ["1", "one.two", "1.2rc1", "1.2.bad", "1.2.0a1", "1.2.0b1"],
+    ["1", "one.two", "1.2rc1", "1.2.bad", "1.2.0c1", "1.2.0+", "1.2.0.post"],
 )
 def test_initialize_invalid_version_base(
     hydra_restore_singletons: Any, version_base: str
@@ -440,7 +440,7 @@ def test_initialize_config_search_path_arg_rejects_invalid_entries(
 def test_initialize_config_search_path_arg_rejects_unregistered_scheme(
     hydra_restore_singletons: Any,
 ) -> None:
-    with raises(ValueError, match="No config source registered for schema unknown"):
+    with raises(ValueError, match="No config source registered for schema 'unknown'"):
         initialize(config_search_path=["unknown://configs"])
 
 
@@ -1074,7 +1074,7 @@ class TestConfigSearchPathOverride:
         with warns(
             expected_warning=UserWarning,
             match=re.escape(
-                "provider=hydra.searchpath in command-line, path=fakeconf is not available."
+                "provider=hydra.searchpath in command-line, path='fakeconf' is not available."
             ),
         ):
             compose(config_name=config_name, overrides=[override])
@@ -1234,7 +1234,9 @@ def test_global_initializer_policy_outlives_its_constructor(
         # The constructor's context has exited; the session keeps its policy.
         with raises(ConfigCompositionException, match="is not authorized"):
             compose(config_name="config")
-        granted = AuthorizationPolicy(allowed_search_path_entries=[str(requested)])
+        granted = AuthorizationPolicy(
+            allowed_search_path_entries=[f"file://{requested}"]
+        )
         assert compose(config_name="config", authorization=granted).value == 1
     finally:
         GlobalHydra.instance().clear()
@@ -1272,15 +1274,15 @@ def test_compose_refuses_plugin_policy_that_needs_new_discovery(
     Singleton._instances.pop(Plugins, None)
     with initialize(
         config_path="../hydra/test_utils/configs",
-        authorization=AuthorizationPolicy(plugins=[]),
+        authorization=AuthorizationPolicy(allowed_plugins=[]),
     ):
         assert compose(config_name="compose", authorization=None) is not None
-        widen = AuthorizationPolicy(plugins=["tests.test_compose:ScopedPlugin"])
+        widen = AuthorizationPolicy(allowed_plugins=["tests.test_compose:ScopedPlugin"])
         with raises(HydraException, match="outside the initialized plugin selection"):
             compose(config_name="compose", authorization=widen)
 
 
-@mark.parametrize("make", [lambda: {"plugins": []}, lambda: "LEGACY"])
+@mark.parametrize("make", [lambda: {"allowed_plugins": []}, lambda: "LEGACY"])
 def test_initializers_reject_non_policy_authorization(
     hydra_restore_singletons: Any, make: Any
 ) -> None:
@@ -1315,55 +1317,45 @@ def test_legacy_source_warning_once_per_invocation(
         with initialize(
             config_search_path=[f"file://{tmp_path}"],
             authorization=AuthorizationPolicy(
-                allowed_search_path_entries=[str(tmp_path / "requested")]
+                allowed_search_path_entries=[f"file://{tmp_path / 'requested'}"]
             ),
         ):
             compose(config_name="config")
     assert not [w for w in caught if "allowed_search_path_entries" in str(w.message)]
 
 
-def test_legacy_plugin_warning_before_entry_point_loading(
+def test_legacy_plugin_warning_names_the_loaded_plugins(
     hydra_restore_singletons: Any, monkeypatch: Any
 ) -> None:
-    from hydra._internal.authorization import _start_invocation
+    from importlib.metadata import EntryPoint
+
+    from hydra._internal.authorization import _warned
     from hydra.authorization import AuthorizationPolicy
     from hydra.core.plugins import Plugins
     from hydra.core.singleton import Singleton
 
-    events: list[str] = []
-
-    def showwarning(message: Any, category: Any, *args: Any, **kwargs: Any) -> None:
-        if category is AuthorizationLegacyWarning:
-            assert "plugins is LEGACY" in str(message)
-            events.append("warn")
-
-    class InstalledEntryPoint:
-        name = "installed"
-        value = "installed_plugin:Plugin"
-        group = "hydra.plugins"
-        dist = None
-
-        def load(self) -> Any:
-            events.append("load")
-            raise ImportError("not importable")
-
+    entry_point = EntryPoint("installed", "installed_plugin:Plugin", "hydra.plugins")
     monkeypatch.setattr(
-        "hydra.core.plugins.entry_points", lambda **kwargs: [InstalledEntryPoint()]
+        "hydra._internal.installed_plugins.entry_points", lambda **kwargs: [entry_point]
     )
 
-    def discover() -> None:
+    def discover() -> list[str]:
         Singleton._instances.pop(Plugins, None)
-        _start_invocation()
-        Plugins.instance().discover()
+        _warned().clear()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            Plugins.instance().discover()
+        return [str(w.message) for w in caught if "installed" in str(w.message)]
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("always")
-        monkeypatch.setattr(warnings, "showwarning", showwarning)
-        discover()
-        assert events == ["warn", "load"]
-        with AuthorizationPolicy(plugins=[]):
-            discover()
-        assert events == ["warn", "load"]
+    with AuthorizationPolicy(legacy_plugin_discovery=False):
+        legacy, failed = sorted(discover(), key=lambda m: "Error" in m)
+    assert (
+        "Loading plugins ('installed_plugin:Plugin') is allowed only because" in legacy
+    )
+    assert "allowed_plugins is LEGACY" in legacy
+    assert "Error loading Hydra plugin entry point 'installed'" in failed
+    with AuthorizationPolicy(allowed_plugins=[]):
+        assert discover() == []
 
 
 def test_configstore_only_flow_needs_no_source_grant(

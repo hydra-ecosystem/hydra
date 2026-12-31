@@ -4,14 +4,12 @@ import posixpath
 import sys
 import zipfile
 from importlib import import_module, resources
-from pathlib import Path
 from typing import Any
 
 from omegaconf import OmegaConf
 
 from hydra._internal.config_source_path import (
-    ConfigPathOutsideRootError,
-    package_resource_name,
+    is_config_path_name,
     package_resource_root,
     require_package_reader,
     resolve_package_path,
@@ -136,19 +134,17 @@ class ImportlibResourcesConfigSource(ConfigSource):
         directory = resolve_package_path(root, config_path)
         require_package_reader(root, directory)
         for file in directory.iterdir():
-            fname = file.name if isinstance(root, Path) else package_resource_name(file)
-            if fname in ("__pycache__", "__init__.py"):
+            fname = file.name
+            if fname in ("__pycache__", "__init__.py") or not is_config_path_name(
+                fname
+            ):
                 continue
             fpath = posixpath.join(config_path, fname)
             for object_type, check in (
                 (ObjectType.GROUP, self.is_group),
                 (ObjectType.CONFIG, self.is_config),
             ):
-                try:
-                    matches = check(fpath)
-                except ConfigPathOutsideRootError:
-                    break
-                if matches and (
+                if check(fpath) and (
                     results_filter is None or results_filter == object_type
                 ):
                     files.append(

@@ -48,8 +48,14 @@ When used as contexts, they are initializing Hydra within the context and can be
 Context exit and initialization failure restore Hydra's prior plugin and config
 source registries. Plugins registered inside the context do not remain registered
 afterward. Global initialization retains these registrations until
-`GlobalHydra.instance().clear()`. Restoration preserves earlier application
+`GlobalHydra.instance().clear()`. Leaving a context also closes a global
+initialization that was started inside it. Restoration preserves earlier application
 registrations; it does not unload Python modules or undo ConfigStore entries.
+Python imports a module once. If a module of your application registers a plugin when
+it is imported inside a context, a later context does not have that plugin. Import the
+module before you initialize Hydra, or call a function that registers the plugin in
+each context. A registration from another thread during a session also ends with the
+session.
 Like <b>@hydra.main()</b>, the original three still accept the deprecated `version_base`
 parameter in Hydra 1.4. Remove it after upgrading; see the
 [Hydra 1.4 preparation guide](../upgrades/1.3_to_1.4/prepare_for_1_4.md).
@@ -62,8 +68,14 @@ order provided; the first matching config wins.
 importable config packages. `caller://` resolves to the caller's directory;
 `caller://conf` resolves to its `conf` subdirectory, like a relative
 `initialize(config_path="conf")`. `caller://` is supported by
-`config_search_path`, not by `hydra.searchpath` in a config file. It refers to the immediate call site;
-if a wrapper calls the initializer, it resolves relative to the wrapper.
+`config_search_path` and by the grants of an
+[authorization policy](authorization.md#config-sources), not by `hydra.searchpath`. It
+refers to the immediate call site; if a wrapper calls the initializer, it resolves
+relative to the wrapper. It is an error when the calling code is not in a file.
+
+A `hydra.searchpath` override in `compose(overrides=[...])` requests a source. It does not
+authorize the source, unless the policy sets
+[`authorize_from_overrides=True`](authorization.md#command-line-and-overrides).
 
 Pass the source directory or package to the initializer, then pass a config
 name relative to those sources to `compose()`. For example, with

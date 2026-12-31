@@ -19,7 +19,8 @@ def compose(
     """
     :param config_name: the name of the config
            (usually the file name without the .yaml extension)
-    :param overrides: list of overrides for config file
+    :param overrides: list of overrides for config file. A hydra.searchpath override
+           requests a config source; the authorization policy decides if it is allowed
     :param return_hydra_config: True to return the hydra config node in the result
     :param authorization: an AuthorizationPolicy applied to this call only, on top of
            the initialized session and the surrounding policy
@@ -46,6 +47,7 @@ def compose(
             run_mode=RunMode.RUN,
             from_shell=False,
             with_log_configuration=False,
+            typed_overrides=True,
         )
     assert isinstance(cfg, DictConfig)
 

@@ -22,10 +22,16 @@ from omegaconf.errors import (
 from omegaconf.omegaconf import _select_one
 
 from hydra._internal.authorization import (
-    _INVOCATION_MARKER,
-    _INVOCATION_OVERRIDE,
+    _COMPLETING,
+    _FROM_CODE,
+    _FROM_CONFIG,
+    _FROM_OVERRIDE,
+    _approves,
     _config_load_guard,
+    _declaration,
     _declare_source,
+    _mark_typed,
+    _shown,
     _source_key,
 )
 from hydra._internal.config_repository import (
@@ -65,8 +71,9 @@ class ConfigLoaderImpl(ConfigLoader):
         self.config_search_path = config_search_path
         self.repository = ConfigRepository(config_search_path=config_search_path)
         self._active_repository: IConfigRepository | None = None
-        # Sources the activated run/multirun invocation selected literally; only its
-        # sweep recomposition reuses them. Compose and inspection never change it.
+        # Sources that the typed overrides of the activated run/multirun invocation
+        # authorized; only its sweep recomposition reuses them, also in a worker.
+        # Compose and inspection never change it.
         self._invocation_sources: frozenset[str] = frozenset()
 
     def get_override_aliases(self, config_name: str | None) -> OverrideAliases:
@@ -103,12 +110,9 @@ class ConfigLoaderImpl(ConfigLoader):
                     message=f"{e}\nAlias expansion: {overrides[index]!r} -> {expanded[index]!r}",
                 ) from e
             raise
-        for index, (original, override) in enumerate(zip(overrides, parsed)):
+        for original, override in zip(overrides, parsed):
             if original != override.input_line:
                 override.original_input_line = original
-            elif index >= alias_start:
-                # A literal invocation input; saved rerun values stay requests.
-                setattr(override, _INVOCATION_MARKER, _INVOCATION_OVERRIDE)
         return parsed
 
     @staticmethod
@@ -153,7 +157,8 @@ class ConfigLoaderImpl(ConfigLoader):
 
         if mode_override_found:
             try:
-                return OmegaConf.create({"mode": mode}).mode
+                with _config_load_guard():
+                    return OmegaConf.create({"mode": mode}).mode
             except OmegaConfBaseException as e:
                 raise ConfigCompositionException(
                     "hydra.mode command-line override must be resolvable without "
@@ -177,11 +182,12 @@ class ConfigLoaderImpl(ConfigLoader):
             return None
 
         try:
-            mode = OmegaConf.select(
-                loaded.config,
-                "hydra.mode",
-                throw_on_resolution_failure=True,
-            )
+            with _config_load_guard():
+                mode = OmegaConf.select(
+                    loaded.config,
+                    "hydra.mode",
+                    throw_on_resolution_failure=True,
+                )
         except OmegaConfBaseException as e:
             raise ConfigCompositionException(
                 "hydra.mode must be resolvable from the primary config "
@@ -302,10 +308,13 @@ class ConfigLoaderImpl(ConfigLoader):
         activate_config_repository: bool,
         parsed_overrides: list[Override] | None = None,
         sweep_recomposition: bool = False,
+        typed_overrides: bool = False,
     ) -> DictConfig:
         if parsed_overrides is None:
             self.ensure_main_config_source_available()
             parsed_overrides = self.parse_overrides(config_name, overrides)
+            if typed_overrides:
+                _mark_typed(parsed_overrides)
         try:
             return self._load_configuration_impl(
                 config_name=config_name,
@@ -362,60 +371,66 @@ class ConfigLoaderImpl(ConfigLoader):
                 and split_key(v.key_or_group) == ["hydra", "searchpath"]
             )
 
-        override = None
-        literal = False
+        # Follow the overrides in the order in which they change the composed value.
+        replaced = False
+        requests: list[Override] = []
         for v in parsed_overrides:
             if is_searchpath_override(v):
-                override = v.value()
-                literal = getattr(v, _INVOCATION_MARKER, None) is _INVOCATION_OVERRIDE
-                break
+                if v.type == OverrideType.CHANGE:
+                    replaced, requests = True, []
+                requests.append(v)
 
-        with _config_load_guard():
-            # Resolve config-authored entries (and any resolvers) under the guard.
-            searchpath = OmegaConf.select(primary_config, "hydra.searchpath")
-            if override is None and isinstance(searchpath, MutableSequence):
-                searchpath = list(searchpath)
-        if override is not None:
-            provider = "hydra.searchpath in command-line"
-            searchpath = override
-        else:
-            provider = "hydra.searchpath in main"
-
-        def _err() -> None:
-            raise ConfigCompositionException(
-                f"hydra.searchpath must be a list of strings. Got: {searchpath}"
-            )
-
-        if searchpath is None:
+        lists: list[tuple[Any, Override | None]] = [(v.value(), v) for v in requests]
+        if not replaced:
+            with _config_load_guard():
+                # Resolve config-authored entries (and any resolvers) under the guard.
+                searchpath = OmegaConf.select(primary_config, "hydra.searchpath")
+                if isinstance(searchpath, MutableSequence):
+                    searchpath = list(searchpath)
+            lists.insert(0, (searchpath, None))
+        lists = [(value, v) for value, v in lists if value is not None]
+        if not lists:
             return
 
-        # validate hydra.searchpath.
-        # Note that we cannot rely on OmegaConf validation here because we did not yet merge with the Hydra schema node
-        if not isinstance(searchpath, MutableSequence):
-            _err()
-        for v in searchpath:
-            if not isinstance(v, str):
-                _err()
-
-        call_sources: set[str] = set()
         new_csp = copy.deepcopy(self.config_search_path)
         schema = new_csp.get_path().pop(-1)
         assert schema.provider == "schema"
-        for sp in searchpath:
-            new_csp.append(provider=provider, path=sp)
-            element = new_csp.get_path()[-1]
-            if literal and "${" not in sp:
-                # A literal CLI/Compose selection authorizes this invocation only.
-                _declare_source(element, "call")
-                if self._is_valid_source(sp):
-                    call_sources.add(_source_key(sp))
-            elif not literal and sweep_recomposition and self._is_invocation_source(sp):
-                # Sweep jobs recompose the invocation's own literal selections.
-                _declare_source(element, "invocation")
+        for searchpath, override in lists:
+            # validate hydra.searchpath.
+            # Note that we cannot rely on OmegaConf validation here because we did not
+            # yet merge with the Hydra schema node
+            if not isinstance(searchpath, MutableSequence) or not all(
+                isinstance(v, str) for v in searchpath
+            ):
+                raise ConfigCompositionException(
+                    "hydra.searchpath must be a list of strings. "
+                    f"Got: {_shown(searchpath)}"
+                )
+            for sp in searchpath:
+                if override is None:
+                    new_csp.append(provider="hydra.searchpath in main", path=sp)
+                    _declare_source(new_csp.get_path()[-1], _FROM_CONFIG, False)
+                    continue
+                if _COMPLETING.get() and ConfigRepository._get_scheme(sp) != "file":
+                    # Pressing TAB must not import a package.
+                    continue
+                new_csp.append(provider="hydra.searchpath in command-line", path=sp)
+                # A sweep job reuses the sources that its invocation authorized.
+                _declare_source(
+                    new_csp.get_path()[-1],
+                    _FROM_OVERRIDE,
+                    authorized=_approves(override)
+                    or (sweep_recomposition and self._is_invocation_source(sp)),
+                )
+        requested = new_csp.get_path()[len(self.config_search_path.get_path()) - 1 :]
         new_csp.append("schema", "structured://")
-        _declare_source(new_csp.get_path()[-1], "initializer")
+        _declare_source(new_csp.get_path()[-1], _FROM_CODE)
         repo.initialize_sources(new_csp)
-        repo._call_sources = frozenset(call_sources)
+        repo._call_sources = frozenset(
+            declaration.uri
+            for declaration in map(_declaration, requested)
+            if declaration is not None and declaration.authorized
+        )
 
         for source in repo.get_sources():
             with _config_load_guard():
@@ -424,18 +439,10 @@ class ConfigLoaderImpl(ConfigLoader):
                 warnings.warn(
                     category=UserWarning,
                     message=(
-                        f"provider={source.provider}, path={source.path} is not"
-                        " available."
+                        f"provider={source.provider}, path={_shown(source.path)} is"
+                        " not available."
                     ),
                 )
-
-    @staticmethod
-    def _is_valid_source(path: str) -> bool:
-        try:
-            _source_key(path)
-        except ConfigCompositionException:
-            return False
-        return True
 
     def _is_invocation_source(self, path: str) -> bool:
         try:
@@ -477,86 +484,89 @@ class ConfigLoaderImpl(ConfigLoader):
             config_name, overrides, parsed_overrides, sweep_recomposition
         )
 
-        if validate_sweep_overrides:
-            self.validate_sweep_overrides_legal(
-                overrides=parsed_overrides, run_mode=run_mode, from_shell=from_shell
+        # Resolvers that run while Hydra composes must not change authorization.
+        with _config_load_guard():
+            if validate_sweep_overrides:
+                self.validate_sweep_overrides_legal(
+                    overrides=parsed_overrides, run_mode=run_mode, from_shell=from_shell
+                )
+
+            defaults_list = create_defaults_list(
+                repo=caching_repo,
+                config_name=config_name,
+                overrides_list=parsed_overrides,
+                prepend_hydra=True,
+                skip_missing=skip_missing_defaults or run_mode == RunMode.MULTIRUN,
             )
 
-        defaults_list = create_defaults_list(
-            repo=caching_repo,
-            config_name=config_name,
-            overrides_list=parsed_overrides,
-            prepend_hydra=True,
-            skip_missing=skip_missing_defaults or run_mode == RunMode.MULTIRUN,
-        )
+            config_overrides = defaults_list.config_overrides
 
-        config_overrides = defaults_list.config_overrides
-
-        cfg = self._compose_config_from_defaults_list(
-            defaults=defaults_list.defaults, repo=caching_repo
-        )
-
-        # Set config root to struct mode.
-        # Note that this will close any dictionaries (including dicts annotated as Dict[K, V].
-        # One must use + to add new fields to them.
-        OmegaConf.set_struct(cfg, True)
-
-        # The Hydra node should not be read-only even if the root config is read-only.
-        OmegaConf.set_readonly(cfg.hydra, False)
-
-        # Apply command line overrides after enabling struct mode
-        alias_definitions = OmegaConf.to_container(cfg.hydra.aliases, resolve=False)
-        with flag_override(cfg.hydra.aliases, "readonly", True):
-            try:
-                ConfigLoaderImpl._apply_overrides_to_config(config_overrides, cfg)
-            except ConfigCompositionException as e:
-                if isinstance(e.__cause__, OmegaConfBaseException) and split_key(
-                    e.__cause__.full_key or ""
-                )[:2] == ["hydra", "aliases"]:
-                    raise ConfigCompositionException(
-                        "hydra.aliases can only be defined in the primary config; "
-                        "command-line overrides cannot change them"
-                    ) from e
-                raise
-        definitions = OmegaConf.select(cfg, "hydra.aliases")
-        if (
-            definitions is None
-            or OmegaConf.to_container(definitions, resolve=False) != alias_definitions
-        ):
-            raise ConfigCompositionException(
-                "hydra.aliases can only be defined in the primary config; "
-                "command-line overrides cannot change them"
+            cfg = self._compose_config_from_defaults_list(
+                defaults=defaults_list.defaults, repo=caching_repo
             )
-        for override in parsed_overrides:
-            if override.is_hydra_override():
-                cfg.hydra.overrides.hydra.append(override.input_line)
-            else:
-                cfg.hydra.overrides.task.append(override.input_line)
 
-        with open_dict(cfg.hydra):
-            cfg.hydra.runtime.choices.update(defaults_list.overrides.known_choices)
-            for key in cfg.hydra.job.env_copy:
-                cfg.hydra.job.env_set[key] = os.environ[key]
+            # Set config root to struct mode.
+            # Note that this will close any dictionaries (including dicts annotated as Dict[K, V].
+            # One must use + to add new fields to them.
+            OmegaConf.set_struct(cfg, True)
 
-        cfg.hydra.runtime.version = __version__
-        cfg.hydra.runtime.version_base = version.getbase()
-        cfg.hydra.runtime.cwd = os.getcwd()
+            # The Hydra node should not be read-only even if the root config is read-only.
+            OmegaConf.set_readonly(cfg.hydra, False)
 
-        cfg.hydra.runtime.config_sources = [
-            ConfigSourceInfo(path=x.path, schema=x.scheme(), provider=x.provider)
-            for x in caching_repo.get_sources()
-        ]
+            # Apply command line overrides after enabling struct mode
+            alias_definitions = OmegaConf.to_container(cfg.hydra.aliases, resolve=False)
+            with flag_override(cfg.hydra.aliases, "readonly", True):
+                try:
+                    ConfigLoaderImpl._apply_overrides_to_config(config_overrides, cfg)
+                except ConfigCompositionException as e:
+                    if isinstance(e.__cause__, OmegaConfBaseException) and split_key(
+                        e.__cause__.full_key or ""
+                    )[:2] == ["hydra", "aliases"]:
+                        raise ConfigCompositionException(
+                            "hydra.aliases can only be defined in the primary config; "
+                            "command-line overrides cannot change them"
+                        ) from e
+                    raise
+            definitions = OmegaConf.select(cfg, "hydra.aliases")
+            if (
+                definitions is None
+                or OmegaConf.to_container(definitions, resolve=False)
+                != alias_definitions
+            ):
+                raise ConfigCompositionException(
+                    "hydra.aliases can only be defined in the primary config; "
+                    "command-line overrides cannot change them"
+                )
+            for override in parsed_overrides:
+                if override.is_hydra_override():
+                    cfg.hydra.overrides.hydra.append(override.input_line)
+                else:
+                    cfg.hydra.overrides.task.append(override.input_line)
 
-        if "name" not in cfg.hydra.job:
-            cfg.hydra.job.name = JobRuntime().get("name")
+            with open_dict(cfg.hydra):
+                cfg.hydra.runtime.choices.update(defaults_list.overrides.known_choices)
+                for key in cfg.hydra.job.env_copy:
+                    cfg.hydra.job.env_set[key] = os.environ[key]
 
-        cfg.hydra.job.config_name = config_name
+            cfg.hydra.runtime.version = __version__
+            cfg.hydra.runtime.version_base = version.getbase()
+            cfg.hydra.runtime.cwd = os.getcwd()
 
-        if activate_config_repository:
-            self._active_repository = caching_repo
-            self._invocation_sources = caching_repo._call_sources
+            cfg.hydra.runtime.config_sources = [
+                ConfigSourceInfo(path=x.path, schema=x.scheme(), provider=x.provider)
+                for x in caching_repo.get_sources()
+            ]
 
-        return cfg
+            if "name" not in cfg.hydra.job:
+                cfg.hydra.job.name = JobRuntime().get("name")
+
+            cfg.hydra.job.config_name = config_name
+
+            if activate_config_repository:
+                self._active_repository = caching_repo
+                self._invocation_sources = caching_repo._call_sources
+
+            return cfg
 
     def load_sweep_config(
         self, master_config: DictConfig, sweep_overrides: list[str]
@@ -798,6 +808,7 @@ class ConfigLoaderImpl(ConfigLoader):
             and overrides is None
             and self._active_repository is not None
         ):
+            self._active_repository.authorize_sources()
             return self._active_repository.get_group_options(group_name, results_filter)
         if overrides is None:
             overrides = []

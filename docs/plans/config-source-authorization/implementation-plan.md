@@ -16,6 +16,12 @@ and plan, and separately authorized delivery. The design baseline is committed;
 delivery readiness and implementation validation remain separate checks. Review
 history and current progress are in [supporting status](supporting/status.md).
 
+This plan covers slices 1 to 9. The revision of 2026-12 is delivered in four further pull
+requests: the revised rules for sources, links, plugins and sessions; environment variables;
+commands; and output folders. See the [design](high-level-design.md#revision-of-2026-12).
+Where the requirements and the revision of 2026-12 differ from the text below, they
+apply.
+
 ## Final public interfaces
 
 Create the regular public module `hydra/authorization.py`, exporting direct aliases
@@ -27,9 +33,12 @@ plugin discovery; load registry classes and execution normalization lazily.
 
 ```text
 AuthorizationPolicy(
-    *, allowed_search_path_entries=None, plugins=None, execution_whitelist=None,
-    legacy_plugin_discovery=None,
+    *, allowed_search_path_entries=None, allowed_plugins=None,
+    execution_whitelist=None, legacy_plugin_discovery=None,
+    authorize_from_overrides=None,
 )
+AuthorizationPolicy.strict()
+AuthorizationPolicy.unsafe_disable_all_checks()
 replace(grants)
 LEGACY
 UNSAFE_DISABLE_AUTHORIZATION_CHECKS
@@ -121,10 +130,10 @@ session/registries. This is the same policy resolver, not a second global grant 
 - Resolve surrounding policy, then explicit main/initializer policy, then CLI
   selections. Source declarations add trusted source identities without changing
   the category's check/LEGACY setting. Plugin CLI grants use the same list rules
-  as policy.plugins and therefore opt that category into checks under LEGACY.
+  as policy.allowed_plugins and therefore opt that category into checks under LEGACY.
 - Compose starts from the initialized session, applies the surrounding policy
   and then its explicit argument. Literal source-selection overrides add
-  call-local declarations. Additional policy source grants are also call-local.
+  call-local declarations; they authorize only with `authorize_from_overrides=True`. Additional policy source grants are also call-local.
   Reusing/narrowing initialized plugin visibility remains supported. Reject any
   plugin-policy change requiring discovery outside that initialized selection,
   including an unsafe request that would widen discovery, before imports.
@@ -159,11 +168,13 @@ Preserve the explicit unsafe execution opt-out and normal trusted Python use.
 ### Config-load guard
 
 One private nested ContextVar scope marks Hydra-controlled config loading,
-selected config-module imports and structured-config conversion. Reset its token
+selected config-module imports, structured-config conversion and the resolution of
+values while Hydra composes. Reset its token
 on every exit, including exceptions. Grant-making entry paths reject from that
 scope before effects: policy activation, old execution-context activation,
 trusted declaration creation, authorizing plugin/registry registration and
-worker-policy installation. A passive permission read/check is not a new grant.
+worker-policy installation. When every category is LEGACY, Hydra 1.4 only warns.
+A passive permission read/check is not a new grant.
 Do not reset this guard through clear, nested initialization or copied config.
 
 Enter the scope before source construction can import a selected config module,
@@ -187,12 +198,16 @@ test availability, or read/list config content.
 - File keys use native abspath/normpath/normcase, anchored to the captured
   initialization/call base directory, never a later job chdir. Existing bare
   paths mean file sources. Do not expand environment variables or `~` implicitly.
-  Reject drive-relative, malformed and NUL-containing forms. Symlink aliases
-  need separate lexical grants; physical containment is checked separately.
+  Reject drive-relative, malformed and NUL-containing forms in grants, and
+  drive-relative file paths in `config_search_path`, in every mode. Other malformed
+  text of a requested source is refused when sources are checked, and under the
+  unsafe value; under LEGACY, Hydra 1.4 only warns. Symlink aliases
+  need separate lexical grants; config paths are checked separately by their text.
 - Pkg keys retain current slash-to-dot and trailing-dot normalization. Structured
   keys retain the exact non-relative module name, including the distinct empty
-  ConfigStore source. Reject ambiguous relative/empty module segments before
-  importing. Do not restrict names further than the import mechanism requires.
+  ConfigStore source. Reject ambiguous relative/empty module segments and path
+  separators before importing. Do not restrict names further than the import
+  mechanism requires.
 - Custom source keys retain exact case-sensitive scheme/body strings. Do not
   invoke their class to normalize them. No decoding, glob, prefix or descendant
   permission is implied. Resolve caller:// only at trusted initializer selection.
@@ -215,15 +230,17 @@ through repository copies, but never stamp config-requested entries as trusted.
 
 Retain original override provenance in parse_overrides before alias expansion;
 parse the expanded override once and associate its original index/text. A literal
-source-selection override from the real CLI or public Compose call grants only
-the sources selected into that call's effective path. Any config-authored alias
+source-selection override from the real CLI or public Compose call requests the
+sources selected into that call's effective path, and authorizes them only with
+`authorize_from_overrides=True`. Any config-authored alias
 expansion remains a request, including key aliases. Interpolated source values
 do not become literal grants. Python callers that construct actual URI strings
 own that input trust; do not inspect their call stack or track general taint.
 Keep the existing override selection/ordering semantics; no unrelated override
 grammar or merge change belongs to this feature.
 
-Actual CLI arguments and Compose overrides are trusted invocation inputs.
+Actual CLI arguments and Compose overrides are trusted invocation inputs. They
+declare sources, and authorize them as the origin rules above say.
 Persisted rerun overrides are requests, not a new invocation grant: preserve the
 existing saved/current boundary and alias_start behavior. Trusted worker bootstrap
 preserves original declarations separately from saved job config. Do not infer
@@ -254,35 +271,36 @@ their implementation on the unauthorized path.
 
 ## Portable containment
 
-Add one small private helper, `hydra._internal.config_source_path`. It owns native
-root/candidate ancestry and package-relative path validation. Config sources keep
+Add one small private helper, `hydra._internal.config_source_path`. It owns the
+text check of config paths and package-relative path validation. Config sources keep
 their normal loading/lookup/list responsibilities; no public filesystem abstraction
 or custom-source containment protocol is introduced.
 
-FileConfigSource captures its absolute resolved root at initialization. Resolve
-each requested candidate before is_file/is_dir/open/listdir, after filename
-extension normalization where applicable. Compare normalized path components with
-os.path.commonpath; cross-drive ValueError means refusal. Do not use textual
-startswith. Preserve normal missing-source/config outcomes when no content can be
-read; resolution failures must never result in an unchecked operation.
+FileConfigSource captures its absolute root at initialization. Check each
+requested config path by its text before is_file/is_dir/open/listdir, after
+filename extension normalization where applicable. The helper returns the
+normalized components; open the root joined with them, never the original path.
+Preserve normal missing-source/config outcomes when no content can be read;
+refusals must never result in an unchecked operation.
 
 Keep valid root-relative config names. Hydra's `/group` Defaults List syntax is
 resolved upstream and is not permission for an absolute filesystem path. At the
-source boundary reject physical absolute/drive/UNC escapes and resolved links
-outside the source. Internal links remain valid. Check enumerated child candidates
-before following them for classification. Another authorized root does not widen
+source boundary refuse absolute, null-byte and, on Windows, drive/UNC forms, and a
+`..` that leads above the root. Follow links, also when they lead outside the
+source, without a warning; a link does not authorize its target as a source. Check
+enumerated child names before following them for classification. Another authorized root does not widen
 the current one. Use ConfigLoadError for containment failures, including lookup
 and listing; do not downgrade these failures to an availability warning.
 
 Pkg sources authorize first, then import and obtain the package resource root.
 Cache that root per source instance. Retain the existing regular-package check,
 including source/compiled initializers and regular packages under namespace parents.
-Directory roots use the native guard. Archive roots retain the selected package
+Directory roots use the same text check. Archive roots retain the selected package
 prefix and require normalized relative components to remain in that subtree;
 validate before join/open/iterdir and never extract the archive.
 
-Classify roots in this order: pathlib.Path, zipfile.Path, then the standard
-Traversable protocol supplied by a trusted loader. Virtual roots use normalized
+Classify roots in this order: pathlib.Path, then any other standard Traversable,
+such as an archive root or the root of a trusted loader. Virtual roots use normalized
 relative components and the root's existing single-string join interface. Require
 the protocol's joinpath/open/is_file/is_dir/iterdir/name operations; missing support
 raises unsupported-containment before read/list. Do not require a virtual root's
@@ -290,15 +308,14 @@ is_dir() to be True: the stdlib legacy ResourceReader adapter has a flat root.
 Validate enumerated child names before traversal; do not inspect private loader
 attributes or convert an unknown Traversable to a filesystem path.
 
-For archive/virtual names, reject physical absolute, drive/UNC and backslash forms;
-normalize dot segments with a component stack and reject a pop above the root.
-Use that relative name for joining. Native directory-backed packages instead
-resolve the original candidate with the filesystem guard, so lexical dot removal
-cannot hide an escaping symlink. If an opaque virtual root returns a concrete
-native/archive candidate without a corresponding established native/archive root,
-refuse that operation rather than guess its containment. Otherwise the virtual
-reader's rooted resource semantics are trusted loader behavior; this does not
-prove its internal file provenance. Known native roots always take native checks.
+For every root, reject a null byte and an absolute path; on Windows also drive/UNC
+forms and names Windows does not accept, and treat a backslash as a separator.
+Normalize dot segments with a component stack, where `..` removes the previous
+component, also a link, and reject a pop above the root. Join only the returned
+components, never the original path. The resource loader of an authorized package
+is trusted code: Hydra does not check the resource it returns, and this does not
+prove its internal file provenance. A pathlib.Path root takes the same text check
+and a file system join.
 
 Containment runs in compatibility/restricted/unsafe-source operation from 1.4.
 Keep existing Defaults List validation; this work does not relax group traversal
@@ -437,10 +454,11 @@ applies execution policy without claiming source composition.
 Add repeatable --authorize-plugin selectors accepting comma-separated values;
 strip surrounding item whitespace, reject empty items and deduplicate in first
 occurrence order. Repeated flags and comma lists share one parser and selector
-vocabulary with policy.plugins. Apply these grants before discovery. No
+vocabulary with policy.allowed_plugins. Apply these grants before discovery. No
 --config-source option is added. Keep --config-path/--config-dir behavior and
 their current insertion positions. Literal hydra.searchpath selections in real
-CLI and Compose overrides activate and authorize through the origin rules above.
+CLI and Compose overrides activate and request their sources; they authorize them
+only with `authorize_from_overrides=True`.
 
 Main/initialize build [primary if present] + config_search_path before current
 SearchPathPlugin adjustments; first match wins. Resolve caller:// using the
@@ -519,7 +537,7 @@ implementation status. Do not embed a second inventory or edit generated rows.
 Slice 9 owns the final integrated checks, reusing lower-level fixtures rather than
 repeating every combination: framework main plus user config directory; ordered
 additional sources and deprecated adapter; literal CLI/Compose source selection
-followed by denial of an ungranted config-derived source; a config-defined alias
+with and without `authorize_from_overrides=True`, followed by denial of an ungranted config-derived source; a config-defined alias
 that requests rather than grants; platform hook plus an undeclared env-profile
 request; unsafe call followed by checked refusal; local execution replacement
 under source/plugin policy; failed init then independent context; Basic and
