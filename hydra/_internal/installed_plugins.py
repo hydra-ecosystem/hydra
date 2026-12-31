@@ -23,6 +23,27 @@ _OFFICIAL = {
         "hydra-nevergrad-sweeper",
         "1.4.0rc5",
     ),
+    "hydra_plugins.hydra_submitit_launcher.submitit_launcher:LocalLauncher": (
+        "hydra-submitit-launcher",
+        "1.4.0rc5",
+    ),
+    "hydra_plugins.hydra_submitit_launcher.submitit_launcher:SlurmLauncher": (
+        "hydra-submitit-launcher",
+        "1.4.0rc5",
+    ),
+    "hydra_plugins.hydra_optuna_sweeper.optuna_sweeper:OptunaSweeper": (
+        "hydra-optuna-sweeper",
+        "1.4.0rc5",
+    ),
+    "hydra_plugins.hydra_ax_sweeper.ax_sweeper:AxSweeper": (
+        "hydra-ax-sweeper",
+        "1.4.0rc5",
+    ),
+    # Refuses to launch jobs while anything is checked.
+    "hydra_plugins.hydra_rq_launcher.rq_launcher:RQLauncher": (
+        "hydra-rq-launcher",
+        "1.4.0rc5",
+    ),
 }
 
 _VERSION = re.compile(

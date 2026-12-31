@@ -24,6 +24,9 @@ Usage of this plugin requires a [Redis server](https://redis.io/topics/quickstar
 
 Note that RQ does [not support Windows](https://python-rq.org/docs/#limitations).
 
+This launcher cannot carry an [authorization policy](../advanced/authorization.md) to its
+workers yet. It starts no job while the application checks any category.
+
 ### Usage
 Once installed, add `hydra/launcher=rq` to your command line. Alternatively, override `hydra/launcher` in your config:
 

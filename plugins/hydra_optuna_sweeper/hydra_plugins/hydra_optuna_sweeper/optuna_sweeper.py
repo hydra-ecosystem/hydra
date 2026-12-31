@@ -1,12 +1,53 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 from typing import Any
 
+from hydra._internal.authorization import LEGACY, _effective_policy, _report
+from hydra.errors import InstantiationException
 from hydra.plugins.sweeper import Sweeper
 from hydra.types import HydraContext, TaskFunction
 from hydra.utils import instantiate
 from omegaconf import DictConfig
 
 from . import config as config
+
+_PLUGIN = "hydra_plugins.hydra_optuna_sweeper"
+_CMA_ES = "optuna.samplers.CmaEsSampler"
+# The samplers of Optuna and their parts. Anything else needs an explicit permission.
+_SAMPLERS = (
+    f"{_PLUGIN}._impl.create_nsgaii_sampler",
+    f"{_PLUGIN}._impl.create_nsgaiii_sampler",
+    f"{_PLUGIN}.config.raise_motpe_removed",
+    "optuna.samplers.BruteForceSampler",
+    "optuna.samplers.GPSampler",
+    "optuna.samplers.GridSampler",
+    "optuna.samplers.NSGAIIISampler",
+    "optuna.samplers.NSGAIISampler",
+    "optuna.samplers.PartialFixedSampler",
+    "optuna.samplers.QMCSampler",
+    "optuna.samplers.RandomSampler",
+    "optuna.samplers.TPESampler",
+    "optuna.samplers.nsgaii.BLXAlphaCrossover",
+    "optuna.samplers.nsgaii.PolynomialMutation",
+    "optuna.samplers.nsgaii.SBXCrossover",
+    "optuna.samplers.nsgaii.SPXCrossover",
+    "optuna.samplers.nsgaii.UNDXCrossover",
+    "optuna.samplers.nsgaii.UniformCrossover",
+    "optuna.samplers.nsgaii.VSBXCrossover",
+)
+
+
+def _create_sampler(config: Any, storage: Any) -> Any:
+    if storage is None:
+        return instantiate(config, _execution_whitelist_=(*_SAMPLERS, _CMA_ES))
+    # With a storage, CMA-ES needs a permission of the application.
+    try:
+        return instantiate(config, _execution_whitelist_=_SAMPLERS)
+    except InstantiationException as error:
+        policy = _effective_policy()
+        if policy.execution_whitelist is not LEGACY or repr(_CMA_ES) not in str(error):
+            raise
+        _report("execution_whitelist", [_CMA_ES], policy)
+        return instantiate(config, _execution_whitelist_=(*_SAMPLERS, _CMA_ES))
 
 
 class OptunaSweeper(Sweeper):
@@ -26,13 +67,7 @@ class OptunaSweeper(Sweeper):
     ) -> None:
         from ._impl import OptunaSweeperImpl
 
-        sampler = instantiate(
-            sampler,
-            _execution_whitelist_=(
-                "hydra_plugins.hydra_optuna_sweeper.*",
-                "optuna.samplers.*",
-            ),
-        )
+        sampler = _create_sampler(sampler, storage)
 
         self.sweeper = OptunaSweeperImpl(
             sampler,

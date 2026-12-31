@@ -4,8 +4,9 @@ title: Authorization
 sidebar_label: Authorization
 ---
 
-Hydra configs can ask Hydra to read more config sources, load plugins and call
-Python targets. Authorization decides which of these requests Hydra honors. A
+Hydra configs can ask Hydra to read more config sources, load plugins, call Python
+targets, set environment variables and run commands. Authorization decides which of these
+requests Hydra honors. A
 config file, an interpolated value or an environment value can only request
 something. Permission comes from trusted Python code or, for config sources and
 plugins, from the command line.
@@ -16,13 +17,15 @@ something, like a config. See [Command line](#command-line) to change this. Do n
 these arguments from untrusted input. The command line cannot extend the execution
 whitelist.
 
-Authorization has three independent categories:
+Authorization has independent categories:
 
 | Category | Controls | Policy field |
 | --- | --- | --- |
 | Config sources | Directories and packages that config can add to the search path | `allowed_search_path_entries` |
 | Plugins | Installed plugins Hydra may import and use | `allowed_plugins` |
 | Execution | Python targets that `instantiate()` and logging configuration may call | `execution_whitelist` |
+| Environment variables | Variables that a config sets for a job | `allowed_env_vars` |
+| Commands | Commands that a config gives to a plugin | `allowed_commands` |
 
 Permitting one category does not permit another. A config-source grant does not
 let a config call a Python target, and disabling plugin checks does not
@@ -42,6 +45,8 @@ policy = AuthorizationPolicy(
     allowed_search_path_entries=["pkg://my_app.extra_conf", "file:///opt/shared/conf"],
     allowed_plugins=["my_launcher"],
     execution_whitelist=["my_app.models.*"],
+    allowed_env_vars=["OMP_NUM_THREADS"],
+    allowed_commands=["module load cuda"],
 )
 ```
 
@@ -105,6 +110,8 @@ allowed_plugins: checked
   hydra_plugins.hydra_joblib_launcher.joblib_launcher:JoblibLauncher (default)
   my_launcher (command line)
 execution_whitelist: warns only
+allowed_env_vars: warns only
+allowed_commands: warns only
 legacy_plugin_discovery: not set
 authorize_from_overrides: not set
 ```
@@ -285,8 +292,14 @@ These plugins of the Hydra project need no permission:
 | [`colorlog`](../plugins/colorlog.md) | `hydra-colorlog` | 1.4.0rc5 |
 | [`joblib`](../plugins/joblib_launcher.md) | `hydra-joblib-launcher` | 1.4.0rc5 |
 | [`nevergrad`](../plugins/nevergrad_sweeper.md) | `hydra-nevergrad-sweeper` | 1.4.0rc5 |
+| [`submitit_local`, `submitit_slurm`](../plugins/submitit_launcher.md) | `hydra-submitit-launcher` | 1.4.0rc5 |
+| [`optuna`](../plugins/optuna_sweeper.md) | `hydra-optuna-sweeper` | 1.4.0rc5 |
+| [`ax`](../plugins/ax_sweeper.md) | `hydra-ax-sweeper` | 1.4.0rc5 |
+| [`rq`](../plugins/rq_launcher.md) | `hydra-rq-launcher` | 1.4.0rc5 |
 
-Their settings cannot make them run code. Hydra checks the package, its version and the
+Their settings cannot make them run code without a permission. The RQ launcher does not
+start jobs while any category is checked. The Ray launchers are not in this list. Hydra
+checks the package, its version and the
 class in the installed metadata before it imports the plugin. An older release needs an
 upgrade, or a permission like any other plugin. `replace([])` allows none of them. If
 one of them is installed but broken, Hydra warns and continues without it.
@@ -320,6 +333,44 @@ permitted within the active policy, until the session or `@hydra.main()`
 invocation that registered them ends. A `compose()` call can use or narrow the
 plugins of its initialization session. It cannot select plugins that the
 session did not discover; initialize Hydra with that policy instead.
+
+## Environment variables
+
+[`hydra.job.env_set`](../configure_hydra/job.md#hydrajobenv_set) sets environment
+variables for a job. Some variables change which code runs, for example `PATH`,
+`PYTHONPATH` and `LD_PRELOAD`. List the exact names that a config may set:
+
+```python
+AuthorizationPolicy(allowed_env_vars=["OMP_NUM_THREADS", "RANK"])
+```
+
+Hydra checks the names and not the values, whoever wrote them, also in an override. There
+are no wildcards. Hydra checks all names of all jobs before the first job starts, and
+again in the job before it sets any of them. A sweeper that decides the next jobs from
+earlier results checks each batch. A variable that already has the value needs no
+permission, so `hydra.job.env_copy` needs none.
+
+This list does not control which variables a config can read with `oc.env`.
+
+## Commands
+
+Some plugins run a command that a config supplies, for example the `setup` lines of the
+[Submitit launcher](../plugins/submitit_launcher.md#commands). List each command that you
+accept:
+
+```python
+AuthorizationPolicy(
+    allowed_commands=["module load cuda", ["singularity", "exec", "my image", "python"]]
+)
+```
+
+Hydra compares the complete text. There are no wildcards. A list of arguments is the same
+permission as its shell text, which `shlex.join()` gives. A command can start any other
+program, so read it before you allow it.
+
+A plugin must ask for this check. Hydra does not find commands in a plugin that does not.
+[Commands from a config](plugins/develop.md#commands-from-a-config) explains it to plugin
+authors.
 
 ## Launchers and workers
 

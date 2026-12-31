@@ -72,6 +72,28 @@ plugin. Tell your users the entry-point name, and what your plugin does with tex
 config. A plugin that turns config text into code or commands gives this power to
 everyone who can write the config.
 
+### Commands from a config
+
+When your plugin runs a command, or puts text into a command, and this text comes from a
+config, check it first:
+
+```python
+from hydra.authorization import authorize_command
+
+def launch(self, job_overrides, initial_job_idx):
+    for command in self.setup:
+        authorize_command(command)
+    ...
+```
+
+- It returns when the application allows the command, warns in Hydra 1.4 when nothing is
+  checked, and raises an error otherwise. It does not run or change the command.
+- Call it just before you use the command, with the text that you really use.
+- Text means a command for an `sh` shell. Pass a list of arguments when you do not use a
+  shell. For another shell, pass the complete list, for example `["cmd", "/c", "dir"]`.
+- Text that is only data in a fixed command needs no permission, but it must stay data.
+  Quote it, and refuse line breaks and a leading `-` where they have a meaning.
+
 ## Launcher worker authorization
 
 A launcher that runs jobs in other processes or on other hosts must run each

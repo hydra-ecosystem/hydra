@@ -451,16 +451,20 @@ def assert_multiline_regex_search(
 
 _CONFIG_TEXT_APP = """
 import json
+import os
 import sys
 from pathlib import Path
 
 import hydra
 from hydra.authorization import AuthorizationPolicy
 
+DIRECTORY = {directory!r}
+os.chdir(DIRECTORY)  # some settings are relative folders
+
 
 @hydra.main()
 def app(cfg):
-    Path(sys.argv[0]).with_name("job").touch()
+    Path(DIRECTORY, "job").touch()
     return 1.0
 
 
@@ -494,7 +498,8 @@ def check_config_text_is_not_code(
     runs += [[*sweep, f"++{key}={text}"] for key in settings]
     runs += [[*sweep, f"++{key}={node}"] for key in nested]
     app = directory / "app.py"
-    app.write_text(_CONFIG_TEXT_APP, encoding="utf-8")
+    source = _CONFIG_TEXT_APP.replace("{directory!r}", repr(str(directory)))
+    app.write_text(source, encoding="utf-8")
     (directory / "runs.json").write_text(json.dumps(runs), encoding="utf-8")
     out, _ = run_python_script(
         [str(app), str(directory / "runs.json")], allow_warnings=True

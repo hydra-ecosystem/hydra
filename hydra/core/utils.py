@@ -24,6 +24,7 @@ from typing import (
 
 from omegaconf import DictConfig, OmegaConf, open_dict, read_write
 
+from hydra._internal.authorization import _authorize_env
 from hydra._internal.deprecation_warning import deprecation_warning
 from hydra.core.hydra_config import HydraConfig
 from hydra.core.singleton import Singleton
@@ -182,6 +183,9 @@ def _run_job(
         env_set = hydra_cfg.hydra.job.env_set
         with read_write(env_set):
             OmegaConf.resolve(env_set)
+        # Read each value once: another read can give another value.
+        env = {str(name): str(value) for name, value in env_set.items()}
+        _authorize_env(env)
         hydra_cfg = copy.deepcopy(hydra_cfg)
         assert isinstance(hydra_cfg, DictConfig)
         ret.hydra_cfg = hydra_cfg
@@ -220,7 +224,7 @@ def _run_job(
         handoff_error: BaseException | None = None
         try:
             try:
-                with env_override(hydra_cfg.hydra.job.env_set):
+                with env_override(env):
                     # Set this before dispatch so a BaseException raised by a start
                     # hook still gets the matching end-hook dispatch.
                     job_started = True

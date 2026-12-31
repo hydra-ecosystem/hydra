@@ -193,6 +193,8 @@ def test_describe_policy(monkeypatch: MonkeyPatch) -> None:
         "  typed (command line)",
         f"  {__name__}:{Registered.__qualname__} (Python)",
         "execution_whitelist: off",
+        "allowed_env_vars: warns only",
+        "allowed_commands: warns only",
         "legacy_plugin_discovery: not set",
         "authorize_from_overrides: not set",
     ]
@@ -222,6 +224,8 @@ def test_info_authorization_reads_no_config_or_plugin(tmp_path: Path) -> None:
         "allowed_plugins: checked",
         "  not_installed (command line)",
         "execution_whitelist: warns only",
+        "allowed_env_vars: warns only",
+        "allowed_commands: warns only",
         "legacy_plugin_discovery: not set",
         "authorize_from_overrides: not set",
     ]
