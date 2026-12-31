@@ -2,6 +2,7 @@
 import copy
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import fields
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,6 +16,7 @@ from hydra.test_utils.launcher_common_tests import (
 from hydra.test_utils.test_utils import (
     TSweepRunner,
     chdir_plugin_root,
+    check_config_text_is_not_code,
     run_python_script,
 )
 from joblib.externals.loky import get_reusable_executor  # type: ignore
@@ -22,6 +24,7 @@ from omegaconf import OmegaConf
 from pytest import fixture, mark, raises
 
 from hydra_plugins.hydra_joblib_launcher import _core
+from hydra_plugins.hydra_joblib_launcher.config import JobLibLauncherConf
 from hydra_plugins.hydra_joblib_launcher.joblib_launcher import JoblibLauncher
 
 chdir_plugin_root()
@@ -450,3 +453,13 @@ def test_plugin_class_of_the_main_script(tmp_path: Path, backend: str) -> None:
     for job in ("0", "1"):
         result = tmp_path / "sweep" / job / "result.txt"
         assert result.read_text(encoding="utf-8") == "True True"
+
+
+def test_config_text_is_not_code(tmp_path: Path) -> None:
+    keys = [f"hydra.launcher.{f.name}" for f in fields(JobLibLauncherConf)[1:]]
+    check_config_text_is_not_code(
+        tmp_path,
+        ["hydra/launcher=joblib", "hydra.launcher.n_jobs=2", "+x=1,2"],
+        settings=[*keys, "hydra.launcher.initializer", "hydra.launcher.context"],
+        nested=["hydra.launcher.initializer", "hydra.launcher.context"],
+    )
