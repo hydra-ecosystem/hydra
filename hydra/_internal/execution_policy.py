@@ -29,15 +29,18 @@ from hydra._internal._locate import _locate
 from hydra._internal.authorization import (
     _AUTHORIZATION_FRAMES,
     _CONFIG_LOAD_GUARD,
+    _NATIVE_SESSIONS,
+    _SESSIONS,
     LEGACY,
     UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
     _Activation,
     _check_legacy_supported,
-    _Delta,
+    _delta,
     _effective_policy,
     _Replace,
     _UnsafeDisableAuthorizationChecks,
 )
+from hydra.core.singleton import Singleton
 from hydra.errors import InstantiationException
 
 # Threat model: declarative instantiation and logging configuration may be
@@ -435,6 +438,27 @@ DISCOVERY_TARGETS = frozenset(
     }
 )
 
+# Hydra's own controls: they start, end or replace a session, change the plugin registry,
+# accept an execution whitelist, or are test helpers that run processes. A config cannot
+# select them or anything below them, also under LEGACY or with an exact grant, but not
+# under UNSAFE_DISABLE_EXECUTION_CHECKS.
+# HydraConfig and ConfigStore are not on this list; the normal whitelist rules apply.
+_PROTECTED_HYDRA_PATHS = (
+    "hydra._internal",
+    "hydra.compose",
+    "hydra.core.global_hydra",
+    "hydra.core.plugins",
+    "hydra.core.singleton.Singleton._instances",
+    "hydra.core.singleton.Singleton.get_state",
+    "hydra.core.singleton.Singleton.set_state",
+    "hydra.core.utils.configure_log",
+    "hydra.core.utils.run_job",
+    "hydra.extra",
+    "hydra.initialize",
+    "hydra.main",
+    "hydra.test_utils",
+)
+
 _PROTECTED_FUNCTION_ATTRIBUTES = frozenset(
     {
         "__annotations__",
@@ -481,7 +505,8 @@ class _ExecutionPolicySnapshot(NamedTuple):
 _EXECUTION_POLICY_CONTEXT: ContextVar[_ExecutionPolicySnapshot | None] = ContextVar(
     "hydra_execution_policy", default=None
 )
-_TRUSTED_INTERNAL_TARGET_CONTEXT: ContextVar[str | None] = ContextVar(
+# The class that Hydra itself selected and checked for the current instantiate() call.
+_TRUSTED_INTERNAL_TARGET_CONTEXT: ContextVar[type | None] = ContextVar(
     "hydra_trusted_internal_target", default=None
 )
 
@@ -541,6 +566,8 @@ def _capture_execution_policy() -> _ExecutionPolicySnapshot:
         _PROTECTED_FUNCTION_ATTRIBUTES,
         _AUTHORIZATION_FRAMES,
         _CONFIG_LOAD_GUARD,
+        _NATIVE_SESSIONS,
+        _SESSIONS,
         _EXECUTION_POLICY_CONTEXT,
         _TRUSTED_INTERNAL_TARGET_CONTEXT,
     )
@@ -648,7 +675,7 @@ def _get_active_execution_policy() -> _ExecutionPolicySnapshot | None:
 
 
 @contextmanager
-def _trusted_internal_target(target: str) -> Iterator[None]:
+def _trusted_internal_target(target: type) -> Iterator[None]:
     token = _TRUSTED_INTERNAL_TARGET_CONTEXT.set(target)
     try:
         yield
@@ -656,12 +683,30 @@ def _trusted_internal_target(target: str) -> Iterator[None]:
         _TRUSTED_INTERNAL_TARGET_CONTEXT.reset(token)
 
 
+def _get_trusted_internal_target(reference: str) -> type | None:
+    """The class that Hydra already checked under this name; do not look it up again."""
+    target = _TRUSTED_INTERNAL_TARGET_CONTEXT.get()
+    if target is None or reference != f"{target.__module__}.{target.__qualname__}":
+        return None
+    return target
+
+
 def _is_hydra_module_name(name: Any) -> bool:
     return type(name) is str and (name == "hydra" or name.startswith("hydra."))
 
 
-def _is_hydra_internal_path(path: str) -> bool:
-    return path == "hydra._internal" or path.startswith("hydra._internal.")
+def _is_protected_hydra_path(path: str) -> bool:
+    return any(
+        path == protected or path.startswith(f"{protected}.")
+        for protected in _PROTECTED_HYDRA_PATHS
+    )
+
+
+def _is_protected_hydra_definition(value: Any) -> bool:
+    """Whether a function or class is defined at a protected path, under any alias."""
+    module = getattr(value, "__module__", None)
+    qualname = getattr(value, "__qualname__", None)
+    return _is_protected_hydra_path(f"{module}.{qualname}")
 
 
 def _reject_protected_reference(
@@ -671,7 +716,7 @@ def _reject_protected_reference(
 ) -> None:
     if execution_whitelist is UNSAFE_DISABLE_EXECUTION_CHECKS:
         return
-    if reference == _TRUSTED_INTERNAL_TARGET_CONTEXT.get():
+    if _get_trusted_internal_target(reference) is not None:
         return
     policy = _current_execution_policy()
     protected_runtime_reference = (
@@ -684,7 +729,7 @@ def _reject_protected_reference(
         )
     )
     if (
-        not _is_hydra_internal_path(reference)
+        not _is_protected_hydra_path(reference)
         and not protected_runtime_reference
         and not any(
             component in policy.protected_function_attributes
@@ -697,8 +742,9 @@ def _reject_protected_reference(
             dedent(
                 f"""\
                 Reference '{reference}' cannot be selected by declarative
-                configuration because it exposes implementation state. Access it
-                from trusted Python code instead."""
+                configuration because it controls Hydra or
+                exposes implementation state. Access it from trusted Python code
+                instead."""
             ),
             full_key,
         )
@@ -731,19 +777,19 @@ def _is_protected_implementation_object(
         return True
     if _is_frame_locals_proxy(value):
         return True
-    if any(value is protected for protected in policy.protected_objects):
+    if value is Singleton._instances or any(
+        value is protected for protected in policy.protected_objects
+    ):
         return True
     if _is_loaded_module_namespace(value):
         return True
     if isinstance(value, types.ModuleType):
-        return _is_hydra_internal_path(value.__name__)
-    if type(value) is types.FunctionType:
-        return _is_hydra_internal_path(value.__module__)
+        return _is_protected_hydra_path(value.__name__)
+    if type(value) is types.FunctionType or isinstance(value, type):
+        return _is_protected_hydra_definition(value)
     if type(value) is types.MethodType:
-        return _is_hydra_internal_path(getattr(value.__func__, "__module__", ""))
-    if isinstance(value, type):
-        return _is_hydra_internal_path(value.__module__)
-    return value is not None and _is_hydra_internal_path(type(value).__module__)
+        return _is_protected_hydra_definition(value.__func__)
+    return value is not None and _is_protected_hydra_definition(type(value))
 
 
 def _unwrap_method_wrapper_call(target: Any) -> Any:
@@ -874,10 +920,7 @@ def _reject_protected_result(
     if type(result) is _DeferredTarget:
         return
     trusted_target = _TRUSTED_INTERNAL_TARGET_CONTEXT.get()
-    if trusted_target is not None and any(
-        f"{cls.__module__}.{cls.__qualname__}" == trusted_target
-        for cls in type(result).__mro__
-    ):
+    if trusted_target is not None and trusted_target in type(result).__mro__:
         return
     policy = _current_execution_policy()
     protected = _is_protected_implementation_object(result, policy)
@@ -1242,7 +1285,7 @@ class _ExecutionWhitelistPolicy(_Activation):
             value = LEGACY
         elif reset and whitelist is not UNSAFE_DISABLE_EXECUTION_CHECKS:
             value = _Replace(cast(tuple[str, ...], whitelist))
-        super().__init__(_Delta(execution_whitelist=value))
+        super().__init__(_delta(execution_whitelist=value))
 
     def resolve(
         self, inherited: NormalizedExecutionWhitelist
@@ -1250,10 +1293,6 @@ class _ExecutionWhitelistPolicy(_Activation):
         if self.reset:
             return self.whitelist
         return _combine_execution_whitelists(inherited, self.whitelist)
-
-    def __enter__(self) -> "_ExecutionWhitelistPolicy":
-        super().__enter__()
-        return self
 
 
 ExecutionWhitelist = (

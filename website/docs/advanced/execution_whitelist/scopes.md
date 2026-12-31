@@ -194,7 +194,15 @@ owned by their applications.
 A policy passed to `@hydra.main()` or captured by an initializer also applies in
 threads that the application starts during that invocation or session. This does
 not include [config passthrough](../hydra_main.md#config-passthrough), `my_app(cfg)`,
-where the policy applies only to the calling thread.
+where the policy applies only to the calling thread. A thread that outlives the
+session gets the default policy.
+
+A thread can enter its own `with execution_whitelist()` context. Its entries add to
+those of the session. If the session does not check execution, the context turns the
+checks on for that thread, also when the session uses
+`UNSAFE_DISABLE_EXECUTION_CHECKS`. The same holds outside `asyncio.run()` for a session
+that was created inside it. See
+[Threads and async code](../authorization.md#threads-and-async-code).
 
 A `with execution_whitelist()` context is isolated between overlapping async
 tasks. It is not guaranteed to propagate into threads created by application

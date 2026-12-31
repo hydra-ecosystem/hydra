@@ -1,5 +1,8 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import copy
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -171,6 +174,45 @@ def test_multiprocessing_backend_transports_non_picklable_return_value(
     )
 
     assert (tmp_path / "0" / "result.txt").exists()
+
+
+@mark.skipif(sys.platform != "linux", reason="fork is a default only on Linux")
+def test_multiprocessing_backend_with_fork_runs_every_job_under_a_policy(
+    tmp_path: Path,
+) -> None:
+    app = tmp_path / "app.py"
+    app.write_text(
+        "import hydra, os\n"
+        "from hydra.authorization import AuthorizationPolicy\n"
+        "from hydra.core.hydra_config import HydraConfig\n"
+        "from pathlib import Path\n"
+        "@hydra.main(version_base=None, config_path=None,\n"
+        "            authorization=AuthorizationPolicy(allowed_search_path_entries=[]))\n"
+        "def app(cfg):\n"
+        "    out = Path(HydraConfig.get().runtime.output_dir)\n"
+        "    (out / 'result.txt').write_text(str(os.getpid()))\n"
+        "if __name__ == '__main__':\n"
+        "    app()\n",
+        encoding="utf-8",
+    )
+    run_python_script(
+        [
+            str(app),
+            "--multirun",
+            "hydra/launcher=joblib",
+            "hydra.launcher.backend=multiprocessing",
+            "hydra.launcher.n_jobs=2",
+            "+job=0,1,2,3,4,5",
+            f'hydra.sweep.dir="{tmp_path / "out"}"',
+        ],
+        env={**os.environ, "JOBLIB_START_METHOD": "fork"},
+        allow_warnings=True,
+    )
+
+    assert all(
+        (tmp_path / "out" / str(job_num) / "result.txt").exists()
+        for job_num in range(6)
+    )
 
 
 @mark.parametrize("backend", ["threading", "sequential", "dask"])
@@ -365,7 +407,7 @@ def test_reused_worker_restores_state_after_job(monkeypatch: Any, fail: bool) ->
     from hydra.types import HydraContext
 
     Singleton._instances.pop(Plugins, None)
-    with AuthorizationPolicy(plugins=[], legacy_plugin_discovery=False):
+    with AuthorizationPolicy(allowed_plugins=[], legacy_plugin_discovery=False):
         Plugins.instance().discover()
         state = copy.deepcopy(Singleton.get_state())
         context = HydraContext(config_loader=cast(Any, None), callbacks=cast(Any, None))
@@ -393,3 +435,211 @@ def test_reused_worker_restores_state_after_job(monkeypatch: Any, fail: bool) ->
     else:
         assert run() == "done"
     assert Singleton._instances is instances
+
+
+_JOBLIB = f"{JoblibLauncher.__module__}:{JoblibLauncher.__qualname__}"
+
+
+def _policy_in_worker(_: Any) -> Any:
+    import warnings
+
+    from hydra._internal.authorization import _effective_policy
+    from hydra.authorization import AuthorizationPolicy
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with AuthorizationPolicy.unsafe_disable_all_checks():
+            pass
+    return os.getpid(), tuple(_effective_policy()), len(caught)
+
+
+@mark.usefixtures("hydra_restore_singletons")
+@mark.parametrize("backend", ["loky", "multiprocessing"])
+@mark.parametrize("kind", ["list", "replace", "unsafe"])
+def test_every_policy_field_reaches_the_worker(
+    hydra_sweep_runner: TSweepRunner, tmpdir: Path, backend: str, kind: str
+) -> None:
+    import warnings
+
+    from hydra._internal.authorization import _GRANT_FIELDS, _worker_policy
+    from hydra.authorization import AuthorizationPolicy, replace
+    from hydra.core.singleton import Singleton
+
+    entries: dict[str, Any] = {name: [f"pkg://{name}"] for name in _GRANT_FIELDS}
+    # The worker needs this grant to exist.
+    entries["allowed_plugins"] = [_JOBLIB]
+    lists = AuthorizationPolicy(**entries, authorize_from_overrides=False)
+    replaced: dict[str, Any] = {name: replace(value) for name, value in entries.items()}
+    policy = {
+        "list": lists,
+        "replace": AuthorizationPolicy(**replaced, legacy_plugin_discovery=False),
+        "unsafe": AuthorizationPolicy.unsafe_disable_all_checks(),
+    }[kind]
+    Singleton._instances.pop(Plugins, None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        policy.__enter__()
+    try:
+        with hydra_sweep_runner(
+            calling_file=None,
+            calling_module="hydra.test_utils.a_module",
+            task_function=_policy_in_worker,
+            config_path="configs",
+            config_name="compose.yaml",
+            overrides=[
+                "hydra/launcher=joblib",
+                f"hydra.launcher.backend={backend}",
+                "hydra.launcher.n_jobs=2",
+                "+a=0,1",
+            ],
+            temp_dir=tmpdir,
+        ) as sweep:
+            assert sweep.returns is not None and len(sweep.returns[0]) == 2
+            expected = tuple(_worker_policy())
+            for job in sweep.returns[0]:
+                pid, in_worker, warned = job.return_value
+                assert pid != os.getpid()
+                assert in_worker == expected
+                # The worker knows whether the parent already warned.
+                assert warned == (0 if kind == "unsafe" else 1)
+    finally:
+        policy.__exit__(None, None, None)
+
+
+@mark.parametrize("backend", ["loky", "multiprocessing"])
+def test_plugin_class_of_the_main_script_works_in_workers(
+    tmp_path: Path, backend: str
+) -> None:
+    app = tmp_path / "app.py"
+    app.write_text(
+        f"""
+import hydra
+from hydra.authorization import AuthorizationPolicy
+from hydra.core.plugins import Plugins
+from hydra.plugins.search_path_plugin import SearchPathPlugin
+
+
+class FromMain(SearchPathPlugin):
+    def manipulate_search_path(self, search_path):
+        pass
+
+
+@hydra.main(config_path=None)
+def app(cfg):
+    names = [c.__name__ for c in Plugins.instance().discover(SearchPathPlugin)]
+    assert names.count("FromMain") == 1, names
+    return cfg.x
+
+
+if __name__ == "__main__":
+    with AuthorizationPolicy(allowed_plugins=["{_JOBLIB}"]):
+        Plugins.instance().register(FromMain)
+        app()
+""",
+        encoding="utf-8",
+    )
+    run_python_script(
+        [
+            str(app),
+            "-m",
+            "+x=1,2",
+            "hydra/launcher=joblib",
+            f"hydra.launcher.backend={backend}",
+            f"hydra.sweep.dir={tmp_path / 'sweep'}",
+        ],
+        allow_warnings=True,
+    )
+
+
+def _selection_in_worker(_: Any) -> Any:
+    from hydra._internal.authorization import _worker_policy
+
+    plugins = Plugins.instance()
+    names = [c.__name__ for c in plugins.discover(Launcher)]
+    stats = plugins.get_stats()
+    assert stats is not None
+    # Discovery records what it imports; adopting the parent's classes does not.
+    return (
+        os.getpid(),
+        _worker_policy().allowed_plugins,
+        "JoblibLauncher" in names,
+        dict(stats.modules_import_time),
+    )
+
+
+@mark.usefixtures("hydra_restore_singletons")
+@mark.parametrize("backend", ["loky", "multiprocessing"])
+def test_strict_policy_allows_the_launcher_and_workers_do_not_discover(
+    hydra_sweep_runner: TSweepRunner, tmpdir: Path, backend: str
+) -> None:
+    from hydra._internal.authorization import _worker_policy
+    from hydra.authorization import AuthorizationPolicy
+    from hydra.core.singleton import Singleton
+
+    Singleton._instances.pop(Plugins, None)
+    with AuthorizationPolicy.strict():
+        with hydra_sweep_runner(
+            calling_file=None,
+            calling_module="hydra.test_utils.a_module",
+            task_function=_selection_in_worker,
+            config_path="configs",
+            config_name="compose.yaml",
+            overrides=[
+                "hydra/launcher=joblib",
+                f"hydra.launcher.backend={backend}",
+                "hydra.launcher.n_jobs=2",
+                "+a=0,1",
+            ],
+            temp_dir=tmpdir,
+        ) as sweep:
+            assert sweep.returns is not None and len(sweep.returns[0]) == 2
+            expected = _worker_policy().allowed_plugins
+            assert _JOBLIB in expected
+            for job in sweep.returns[0]:
+                pid, allowed, has_joblib, imported = job.return_value
+                assert pid != os.getpid()
+                assert allowed == expected
+                assert has_joblib
+                assert imported == {}
+
+
+@mark.parametrize("policy", ["strict", "replace"])
+def test_multirun_needs_no_grant_under_strict(tmp_path: Path, policy: str) -> None:
+    app = tmp_path / "app.py"
+    app.write_text(
+        """
+import sys
+from pathlib import Path
+
+import hydra
+from hydra.authorization import AuthorizationPolicy, replace
+
+policies = {
+    "strict": AuthorizationPolicy.strict(),
+    "replace": AuthorizationPolicy(allowed_plugins=replace([])),
+}
+
+
+@hydra.main(config_path=None, authorization=policies[sys.argv.pop(1)])
+def app(cfg):
+    Path(f"ran-{cfg.x}").touch()
+
+
+if __name__ == "__main__":
+    app()
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, str(app), policy, "-m", "+x=1,2", "hydra/launcher=joblib"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    ran = sorted(path.name for path in tmp_path.glob("ran-*"))
+    if policy == "strict":
+        assert (result.returncode, ran) == (0, ["ran-1", "ran-2"]), result.stderr
+    else:
+        assert (result.returncode, ran) == (1, [])
+        skipped = result.stderr.partition("skipped as unauthorized: ")[2]
+        assert "'joblib'" in skipped.splitlines()[0]

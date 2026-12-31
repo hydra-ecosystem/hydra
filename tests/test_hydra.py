@@ -936,11 +936,11 @@ for details.
                                     The config_path is absolute or relative to the Python file declaring @hydra.main()
                 --config-name,-cn : Overrides the config_name specified in hydra.main()
                 --config-dir,-cd : Adds an additional config dir to the config search path
-                --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
+                --authorize-plugin : Authorize Hydra plugins by entry-point name or module:Class (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
-                --info,-i : Print Hydra information [all|aliases|config|defaults|defaults-tree|plugins|searchpath]
+                --info,-i : Print Hydra information [all|aliases|authorization|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
-                """),
+                """),  # noqa: E501
             id="overriding_help_template:$FLAGS_HELP",
         ),
         param(
@@ -993,11 +993,11 @@ for details.
                                     The config_path is absolute or relative to the Python file declaring @hydra.main()
                 --config-name,-cn : Overrides the config_name specified in hydra.main()
                 --config-dir,-cd : Adds an additional config dir to the config search path
-                --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
+                --authorize-plugin : Authorize Hydra plugins by entry-point name or module:Class (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
-                --info,-i : Print Hydra information [all|aliases|config|defaults|defaults-tree|plugins|searchpath]
+                --info,-i : Print Hydra information [all|aliases|authorization|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
-                """),
+                """),  # noqa: E501
             id="overriding_hydra_help_template:$FLAGS_HELP",
         ),
     ],
@@ -3167,7 +3167,7 @@ def test_main_rejects_policy_with_old_execution_argument(old: Any) -> None:
             authorization=AuthorizationPolicy(),
         )
     with raises(TypeError, match="AuthorizationPolicy"):
-        main(config_path=None, version_base=None, authorization={"plugins": []})
+        main(config_path=None, version_base=None, authorization={"allowed_plugins": []})
 
 
 _POLICY_APP = """
@@ -3267,7 +3267,7 @@ def test_authorize_plugin_flag_selects_installed_plugin(tmp_path: Path) -> None:
         import hydra
         from hydra.authorization import AuthorizationPolicy
 
-        @hydra.main(authorization=AuthorizationPolicy(plugins=[]))
+        @hydra.main(authorization=AuthorizationPolicy(allowed_plugins=[]))
         def app(cfg):
             print("ran")
 
@@ -3352,7 +3352,7 @@ def show(cfg):
         assert _effective_policy().allowed_search_path_entries == here
 
 
-checked = AuthorizationPolicy(plugins=[], allowed_search_path_entries=[])
+checked = AuthorizationPolicy(allowed_plugins=[], allowed_search_path_entries=[])
 hydra.main(authorization=checked)(show)()
 assert not GlobalHydra.instance().is_initialized()
 Plugins.instance().discover()

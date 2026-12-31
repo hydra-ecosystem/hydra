@@ -4,6 +4,8 @@ from typing import Any
 
 from omegaconf.basecontainer import BaseContainer
 
+from hydra.errors import HydraException
+
 
 class Singleton(type):
     _instances: dict[type, "Singleton"] = {}
@@ -32,11 +34,16 @@ class Singleton(type):
 
     @staticmethod
     def set_state(state: Any) -> None:
-        from hydra._internal.authorization import _check_restored_bootstrap
+        from hydra._internal.authorization import _require_worker_policy
         from hydra.core.plugins import Plugins
 
-        bootstrap = state.get("authorization_bootstrap")
-        _check_restored_bootstrap(bootstrap)
+        if "authorization_bootstrap" not in state:
+            raise HydraException(
+                "Singleton state has no 'authorization_bootstrap' entry. "
+                "Pass the complete result of Singleton.get_state()."
+            )
+        bootstrap = state["authorization_bootstrap"]
+        _require_worker_policy(bootstrap, "Restoring Hydra state")
         Singleton._instances = state["instances"]
         # Rebuild the Plugins singleton under the installed policy.
         Plugins.instance()._adopt(bootstrap)

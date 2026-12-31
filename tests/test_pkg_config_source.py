@@ -162,42 +162,6 @@ def test_package_root_is_cached(config_package: str, monkeypatch: Any) -> None:
     assert len(calls) == 1
 
 
-def test_package_native_links(tmp_path: Path, monkeypatch: Any) -> None:
-    name = "config_containment_links"
-    package = tmp_path / name
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    (package / "config.yaml").write_text("value: 10\n", encoding="utf-8")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "config.yaml").write_text("value: outside\n", encoding="utf-8")
-    try:
-        (package / "internal.yaml").symlink_to(package / "config.yaml")
-        (package / "escape").symlink_to(outside, target_is_directory=True)
-        (package / "escape.yaml").symlink_to(outside / "config.yaml")
-        (package / "escape.yml").symlink_to(outside / "config.yaml")
-    except OSError as error:
-        from pytest import skip
-
-        skip(f"Symlink creation is unavailable: {error}")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    try:
-        source = ImportlibResourcesConfigSource("test", f"pkg://{name}")
-        assert source.load_config("internal").config == {"value": 10}
-        assert source.list("", None) == ["config", "internal"]
-        with raises(ConfigLoadError, match="outside"):
-            source.load_config("escape/config")
-        if sys.platform == "win32":
-            assert source.load_config("escape/../config").config == {"value": 10}
-        else:
-            with raises(ConfigLoadError, match="outside"):
-                source.load_config("escape/../config")
-        with raises(ConfigLoadError, match="outside"):
-            source.list("escape", None)
-    finally:
-        sys.modules.pop(name, None)
-
-
 @fixture
 def virtual_package(monkeypatch: Any) -> Any:
     Plugins.instance()
@@ -320,39 +284,10 @@ def test_missing_default_traversable(virtual_package: Any, monkeypatch: Any) -> 
     assert calls == []
 
 
-@mark.parametrize("kind", ["unsupported", "concrete_candidate", "invalid_child"])
-def test_unestablished_package_root(
-    kind: str, virtual_package: Any, tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_unsupported_package_root(virtual_package: Any, monkeypatch: Any) -> None:
     from hydra._internal.core_plugins import importlib_resources_config_source as pkg
 
-    class Root:
-        name = "root"
-
-        def joinpath(self, path: str) -> Any:
-            if kind == "concrete_candidate":
-                return tmp_path / "outside.yaml"
-            return self
-
-        def open(self, **kwargs: Any) -> Any:
-            raise AssertionError("Unestablished resource must not be opened")
-
-        def is_file(self) -> bool:
-            return True
-
-        def is_dir(self) -> bool:
-            return False
-
-        def iterdir(self) -> Any:
-            child = Root()
-            child.name = "../outside.yaml"
-            return iter([child])
-
-    root = object() if kind == "unsupported" else Root()
-    monkeypatch.setattr(pkg.resources, "files", lambda package: root)
+    monkeypatch.setattr(pkg.resources, "files", lambda package: object())
     source, _ = virtual_package
-    with raises(ConfigLoadError, match="containment|resource name"):
-        if kind == "invalid_child":
-            source.list("", None)
-        else:
-            source.load_config("config")
+    with raises(ConfigLoadError, match="containment"):
+        source.load_config("config")

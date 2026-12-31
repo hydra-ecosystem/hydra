@@ -1,6 +1,7 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import copy
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from textwrap import dedent
 from typing import Any, cast
@@ -1168,16 +1169,38 @@ def source_configs(tmp_path: Any) -> Any:
 def _checked_sources() -> Any:
     from hydra._internal.authorization import AuthorizationPolicy, replace
 
-    return AuthorizationPolicy(allowed_search_path_entries=replace([]))
+    return AuthorizationPolicy(
+        allowed_search_path_entries=replace([]), authorize_from_overrides=True
+    )
 
 
-def test_literal_searchpath_override_authorizes_only_its_call(
+def _load_typed(
+    loader: ConfigLoaderImpl,
+    config_name: str,
+    overrides: list[str],
+    run_mode: RunMode = RunMode.RUN,
+    activate: bool = False,
+) -> Any:
+    """Load as the command line and compose() do for the overrides they receive."""
+    return loader._load_configuration(
+        config_name,
+        overrides,
+        run_mode,
+        from_shell=True,
+        validate_sweep_overrides=True,
+        skip_missing_defaults=False,
+        activate_config_repository=activate,
+        typed_overrides=True,
+    )
+
+
+def test_typed_searchpath_override_authorizes_only_its_call(
     source_configs: Any,
 ) -> None:
     loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
     selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
     with _checked_sources():
-        cfg = loader.load_configuration("plain", [selected, "+grp=opt"], RunMode.RUN)
+        cfg = _load_typed(loader, "plain", [selected, "+grp=opt"])
         assert cfg.grp.extra == 1
         # The next call no longer sees the source: grp is a plain value now.
         later = loader.load_configuration("plain", ["+grp=opt"], RunMode.RUN)
@@ -1199,17 +1222,11 @@ def test_config_derived_source_requests_cannot_grant(
             return loader.load_configuration("requests", [], RunMode.RUN)
         if case == "group_options":
             return loader.get_group_options("grp", config_name="requests")
-        override = (
-            f"hydra.searchpath=[{extra}]"
-            if case == "saved"
-            else "hydra.searchpath=[${oc.env:EXTRA_SOURCE}]"
-        )
-        # Saved values precede alias_start; an interpolated value is a literal
-        # invocation input whose entry still cannot grant.
-        alias_start = 1 if case == "saved" else 0
-        parsed = loader.parse_overrides("plain", [override], alias_start=alias_start)
-        return loader._load_configuration(
-            "plain", [override], RunMode.RUN, True, True, False, False, parsed
+        if case == "saved":
+            saved = [f"hydra.searchpath=[{extra}]"]
+            return loader.load_configuration("plain", saved, RunMode.RUN)
+        return _load_typed(
+            loader, "plain", ["hydra.searchpath=[${oc.env:EXTRA_SOURCE}]"]
         )
 
     if case == "unchecked":
@@ -1237,12 +1254,10 @@ def test_sweep_recomposition_reuses_invocation_selections(source_configs: Any) -
         return loader.load_sweep_config(master, ["+grp=opt"])
 
     with _checked_sources():
-        # The activated multirun controller selects the source literally.
-        master = loader._load_configuration(
-            "plain", [selected], RunMode.MULTIRUN, True, True, False, True
-        )
+        # A typed override of the activated multirun controller selects the source.
+        master = _load_typed(loader, "plain", [selected], RunMode.MULTIRUN, True)
         # A Compose call inside a job neither clears nor extends that selection.
-        loader.load_configuration("plain", [f"hydra.searchpath=[{other}]"], RunMode.RUN)
+        _load_typed(loader, "plain", [f"hydra.searchpath=[{other}]"])
         loader.load_configuration("plain", [], RunMode.RUN)
         assert sweep_job(master).grp.extra == 1
         with raises(ConfigCompositionException, match="is not authorized"):
@@ -1263,11 +1278,14 @@ def test_pkg_config_package_import_cannot_grant(
     package.mkdir()
     (package / "__init__.py").write_text(
         "from hydra._internal.authorization import AuthorizationPolicy\n"
-        "AuthorizationPolicy(allowed_search_path_entries=['x']).__enter__()\n"
+        "AuthorizationPolicy(allowed_search_path_entries=['pkg://x']).__enter__()\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     loader = ConfigLoaderImpl(create_config_search_path("pkg://grants_on_import_pkg"))
-    with raises(HydraException, match="while Hydra is loading configuration"):
+    with (
+        _checked_sources(),
+        raises(HydraException, match="while Hydra is loading configuration"),
+    ):
         loader.load_configuration(None, [], RunMode.RUN)
     from hydra._internal.authorization import LEGACY
 
@@ -1285,9 +1303,7 @@ def test_retained_selections_only_authorize_sweep_recomposition(
     loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
     selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
     with _checked_sources():
-        loader._load_configuration(
-            "plain", [selected], RunMode.MULTIRUN, True, True, False, True
-        )
+        _load_typed(loader, "plain", [selected], RunMode.MULTIRUN, True)
         # requests.yaml asks for the same source from config: still a request.
         with raises(ConfigCompositionException, match="is not authorized"):
             loader.load_configuration("requests", [], RunMode.RUN)
@@ -1297,7 +1313,7 @@ def test_retained_selections_only_authorize_sweep_recomposition(
             )
 
 
-def test_malformed_literal_searchpath_reaches_the_gate(source_configs: Any) -> None:
+def test_malformed_searchpath_override_reaches_the_gate(source_configs: Any) -> None:
     from pytest import warns
 
     loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
@@ -1309,12 +1325,118 @@ def test_malformed_literal_searchpath_reaches_the_gate(source_configs: Any) -> N
             loader.load_configuration("plain", [malformed], RunMode.RUN)
 
 
+def test_unsafe_sources_still_refuse_malformed_text(source_configs: Any) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.authorization import UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    unsafe = AuthorizationPolicy(
+        allowed_search_path_entries=UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+    )
+    for text in (
+        "pkg://a..b",
+        "structured://a..b",
+        "structured://foo/bar",
+        "pkg://a\\\\b",
+    ):
+        with unsafe:
+            with raises(ConfigCompositionException, match="Invalid config source"):
+                loader.load_configuration(
+                    "plain", [f"hydra.searchpath=[{text}]"], RunMode.RUN
+                )
+    with unsafe:
+        extra = f"hydra.searchpath=[{source_configs / 'extra'}]"
+        loader.load_configuration("plain", [extra], RunMode.RUN)
+
+
+@mark.parametrize("place", ["primary_mode", "mode_override", "deleted_value"])
+@mark.parametrize("checked", [True, False])
+def test_resolvers_during_composition_run_under_the_guard(
+    source_configs: Any, place: str, checked: bool
+) -> None:
+    import warnings
+
+    from hydra._internal import authorization
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.errors import HydraException
+
+    outcomes: list[str] = []
+
+    def attempt(_: str = "") -> str:
+        policy = AuthorizationPolicy(allowed_plugins=["x"])
+        try:
+            policy.__enter__()
+        except HydraException:
+            outcomes.append("denied")
+        else:
+            outcomes.append("allowed")
+            policy.__exit__()
+        return "RUN" if place != "deleted_value" else "v"
+
+    config = {
+        "primary_mode": {"hydra": {"mode": "${attempt:}"}},
+        "mode_override": {"x": 1},
+        "deleted_value": {"probe": "${attempt:}"},
+    }[place]
+    overrides = {
+        "primary_mode": [],
+        "mode_override": ["hydra.mode=${attempt:}"],
+        "deleted_value": ["~probe=v"],
+    }[place]
+    OmegaConf.save(config, source_configs / "resolving.yaml")
+    OmegaConf.register_resolver("attempt", attempt, replace=True)
+    try:
+        loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+        authorization._warned().clear()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with _checked_sources() if checked else nullcontext():
+                if place == "deleted_value":
+                    loader.load_configuration("resolving", overrides, RunMode.RUN)
+                else:
+                    parsed = OverridesParser.create().parse_overrides(overrides)
+                    loader.get_mode("resolving", overrides, parsed)
+    finally:
+        OmegaConf.clear_resolver("attempt")
+    assert outcomes and set(outcomes) == {"denied" if checked else "allowed"}
+    warned = [w for w in caught if "while loading configuration" in str(w.message)]
+    assert len(warned) == (0 if checked else 1)
+
+
+def test_nested_compose_during_composition_may_not_add_sources(
+    source_configs: Any,
+) -> None:
+    loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
+    outcomes: dict[str, str] = {}
+
+    def nested(name: str) -> str:
+        try:
+            loader.load_configuration(name, [], RunMode.RUN)
+            outcomes[name] = "works"
+        except HydraException:
+            outcomes[name] = "refused"
+        return "v"
+
+    OmegaConf.save({"probe": "${nested:plain}"}, source_configs / "outer_plain.yaml")
+    OmegaConf.save(
+        {"probe": "${nested:requests}"}, source_configs / "outer_requests.yaml"
+    )
+    OmegaConf.register_resolver("nested", nested, replace=True)
+    try:
+        with _checked_sources():
+            for outer in ("outer_plain", "outer_requests"):
+                loader.load_configuration(outer, ["~probe=v"], RunMode.RUN)
+    finally:
+        OmegaConf.clear_resolver("nested")
+    assert outcomes == {"plain": "works", "requests": "refused"}
+
+
 def test_config_searchpath_resolution_runs_under_the_guard(source_configs: Any) -> None:
     from hydra._internal.authorization import AuthorizationPolicy
     from hydra.errors import HydraException
 
     def grant(_: str) -> str:
-        with AuthorizationPolicy(plugins=["x"]):
+        with AuthorizationPolicy(allowed_plugins=["x"]):
             return str(source_configs / "extra")
 
     OmegaConf.register_resolver("slice7_grant", grant, replace=True)
@@ -1325,9 +1447,12 @@ def test_config_searchpath_resolution_runs_under_the_guard(source_configs: Any) 
         )
         loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
         # OmegaConf wraps the guard's rejection raised inside the resolver.
-        with raises(
-            (HydraException, InterpolationResolutionError),
-            match="while Hydra is loading configuration",
+        with (
+            _checked_sources(),
+            raises(
+                (HydraException, InterpolationResolutionError),
+                match="while Hydra is loading configuration",
+            ),
         ):
             loader.load_configuration("resolves", [], RunMode.RUN)
     finally:
@@ -1345,7 +1470,7 @@ def test_compose_nested_in_sweep_recomposition_gets_no_retained_selection(
         try:
             loader.load_configuration("requests", [], RunMode.RUN)
             outcomes.append("allowed")
-        except ConfigCompositionException:
+        except HydraException:
             outcomes.append("denied")
         return "SLICE7_NESTED_PROBE"  # env_copy copies an existing variable
 
@@ -1360,9 +1485,7 @@ def test_compose_nested_in_sweep_recomposition_gets_no_retained_selection(
         )
         selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
         with _checked_sources():
-            master = loader._load_configuration(
-                "nested", [selected], RunMode.MULTIRUN, True, True, False, True
-            )
+            master = _load_typed(loader, "nested", [selected], RunMode.MULTIRUN, True)
             outcomes.clear()
             loader.load_sweep_config(master, [])
     finally:

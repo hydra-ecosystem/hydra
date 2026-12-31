@@ -1,6 +1,5 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import copy
-import ntpath
 import os
 import re
 import subprocess
@@ -11,7 +10,6 @@ from unittest.mock import Mock
 
 from pytest import MonkeyPatch, mark, param, raises, skip, warns
 
-from hydra._internal import config_source_path
 from hydra._internal.config_repository import CachingConfigRepository, ConfigRepository
 from hydra._internal.config_search_path_impl import ConfigSearchPathImpl
 from hydra._internal.core_plugins import (
@@ -65,7 +63,7 @@ class TestCoreConfigSources(ConfigSourceTestSuite):
 
 
 @mark.parametrize("operation", ["load_config", "is_config", "is_group", "list"])
-@mark.parametrize("escape", ["parent", "absolute", "same_prefix", "symlink"])
+@mark.parametrize("escape", ["parent", "absolute", "same_prefix"])
 def test_file_source_rejects_escape(
     tmp_path: Path, monkeypatch: MonkeyPatch, operation: str, escape: str
 ) -> None:
@@ -74,106 +72,23 @@ def test_file_source_rejects_escape(
     outside = tmp_path / ("conf-sibling" if escape == "same_prefix" else "outside")
     (outside / "secret").mkdir(parents=True)
     (outside / "secret.yaml").write_text("value: 7\n")
-    if escape == "symlink":
-        try:
-            (root / "escape").symlink_to(outside, target_is_directory=True)
-        except OSError:
-            skip("Directory symlinks are unavailable")
-        config_path = "escape/secret"
-    elif escape == "parent":
-        config_path = "../outside/secret"
-    else:
+    if escape == "absolute":
         config_path = str(outside / "secret")
+    else:
+        config_path = f"../{outside.name}/secret"
     source = FileConfigSource(provider="test", path=str(root))
     read = Mock(side_effect=AssertionError("Outside config was opened"))
     listing = Mock(side_effect=AssertionError("Outside directory was listed"))
     monkeypatch.setattr(file_config_source, "open", read, raising=False)
     monkeypatch.setattr(os, "listdir", listing)
 
-    with raises(ConfigLoadError, match="outside.*root"):
+    with raises(ConfigLoadError, match="is not allowed"):
         if operation == "list":
             source.list(config_path, None)
         else:
             getattr(source, operation)(config_path)
     read.assert_not_called()
     listing.assert_not_called()
-
-
-def test_file_source_lists_internal_links_and_omits_external_links(
-    tmp_path: Path,
-) -> None:
-    group = tmp_path / "group"
-    group.mkdir()
-    (group / "config.yaml").write_text("value: 7\n")
-    try:
-        (tmp_path / "alias").symlink_to(group, target_is_directory=True)
-    except OSError:
-        skip("Directory symlinks are unavailable")
-    source = FileConfigSource(provider="test", path=str(tmp_path))
-    assert source.load_config("alias/config").config == {"value": 7}
-    assert source.is_config("alias/config")
-    assert source.is_group("alias")
-    assert source.list("alias", None) == ["config"]
-    (tmp_path / "escape").symlink_to(tmp_path.parent, target_is_directory=True)
-    (tmp_path / "escape.yml").symlink_to(tmp_path.parent, target_is_directory=True)
-    (tmp_path / "external.yaml").symlink_to(tmp_path.parent / "external.yaml")
-    (tmp_path / "external.yml").symlink_to(tmp_path.parent / "external.yaml")
-    (tmp_path / "group.yaml").symlink_to(tmp_path.parent / "external.yaml")
-    assert source.list("", None) == ["alias", "group"]
-    assert source.list("", ObjectType.GROUP) == ["alias", "group"]
-    assert source.list("", ObjectType.CONFIG) == []
-    with raises(ConfigLoadError, match="outside.*root"):
-        source.list("escape", None)
-    with raises(ConfigLoadError, match="outside.*root"):
-        source.is_config("external")
-
-
-@mark.parametrize("operation", ["load_config", "is_config", "is_group", "list"])
-def test_file_source_rejects_case_distinct_sibling(
-    tmp_path: Path, monkeypatch: MonkeyPatch, operation: str
-) -> None:
-    root = tmp_path / "conf"
-    root.mkdir()
-    outside = tmp_path / "CONF"
-    try:
-        outside.mkdir()
-    except FileExistsError:
-        skip("Requires case-distinct directories")
-    (root / "config.yaml").write_text("value: 1\n")
-    (outside / "secret").mkdir()
-    (outside / "secret.yaml").write_text("value: 7\n")
-    source = FileConfigSource(provider="test", path=str(root))
-    # Use Windows text comparisons while retaining real directory identities.
-    path_api = Mock(wraps=os.path)
-    path_api.normcase.side_effect = ntpath.normcase
-    path_api.commonpath.side_effect = lambda paths: ntpath.commonpath(paths).replace(
-        "\\", os.sep
-    )
-    monkeypatch.setattr(config_source_path, "os", Mock(path=path_api))
-    assert source.load_config("config").config == {"value": 1}
-    assert source.list("", None) == ["config"]
-    with raises(config_source_path.ConfigPathOutsideRootError, match="outside.*root"):
-        if operation == "list":
-            source.list("../CONF/secret", None)
-        else:
-            getattr(source, operation)("../CONF/secret")
-
-
-def test_file_source_listing_propagates_resolution_errors(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    (tmp_path / "config.yaml").write_text("value: 7\n")
-    source = FileConfigSource(provider="test", path=str(tmp_path))
-    realpath = os.path.realpath
-
-    def resolve(path: str) -> str:
-        if path.endswith("config.yaml"):
-            raise OSError("Cannot resolve child")
-        return realpath(path)
-
-    monkeypatch.setattr(os.path, "realpath", resolve)
-    with raises(ConfigLoadError, match="Cannot resolve.*source root"):
-        source.list("", None)
 
 
 def test_file_source_root_is_pinned(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -200,7 +115,7 @@ def test_file_source_windows_junction(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "config.yaml").write_text("value: 7\n")
-    link = root / "escape"
+    link = root / "link"
     subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(link), str(outside)],
         check=True,
@@ -208,25 +123,40 @@ def test_file_source_windows_junction(tmp_path: Path) -> None:
     )
     try:
         source = FileConfigSource(provider="test", path=str(root))
-        with raises(ConfigLoadError, match="outside.*root"):
-            source.load_config("escape/config")
-        assert source.list("", None) == []
-        with raises(ConfigLoadError, match="outside.*root"):
-            source.list("escape", None)
+        assert source.load_config("link/config").config == {"value": 7}
+        assert source.is_group("link")
+        assert source.list("", None) == ["link"]
+        assert source.list("link", None) == ["config"]
+        assert not source.is_group("link/../outside")
+        with raises(ConfigLoadError, match="is not allowed"):
+            source.load_config("link/../../outside/config")
     finally:
         os.rmdir(link)
 
 
 @mark.skipif(os.name != "nt", reason="Requires native Windows path rules")
-@mark.parametrize("outside", ["Z:\\outside\\config", "\\\\outside\\share\\config"])
-def test_file_source_windows_roots(
-    tmp_path: Path, monkeypatch: MonkeyPatch, outside: str
+@mark.parametrize(
+    "path",
+    [
+        "Z:\\outside\\config",
+        "Z:config",
+        "\\\\outside\\share\\config",
+        "//outside/share/config",
+        "\\\\?\\Z:\\outside\\config",
+        "group/NUL/config",
+        "group./config",
+    ],
+)
+def test_file_source_windows_paths(
+    tmp_path: Path, monkeypatch: MonkeyPatch, path: str
 ) -> None:
     source = FileConfigSource(provider="test", path=str(tmp_path))
-    # Avoid accessing an actual remote share; exercise native drive/UNC comparison.
-    monkeypatch.setattr(os.path, "realpath", lambda value: value)
-    with raises(ConfigLoadError, match="source root"):
-        source.is_config(outside)
+    # A refused path must not reach a drive or a remote share.
+    access = Mock(side_effect=AssertionError("The path was accessed"))
+    for name in ("realpath", "isfile", "isdir", "exists"):
+        monkeypatch.setattr(os.path, name, access)
+    with raises(ConfigLoadError, match="is not allowed"):
+        source.is_config(path)
 
 
 def create_config_search_path(path: str) -> ConfigSearchPathImpl:
@@ -532,12 +462,16 @@ def test_source_grants_use_canonical_identity() -> None:
 
 
 def test_declaration_marker_binds_its_current_uri() -> None:
-    from hydra._internal.authorization import _DECLARATION, _declare_source
+    from hydra._internal.authorization import (
+        _DECLARATION,
+        _FROM_CODE,
+        _declare_source,
+    )
     from hydra.errors import ConfigCompositionException
 
     csp = _search_path("pkg://hydra.test_utils.configs")
     element = csp.get_path()[0]
-    _declare_source(element, "initializer")
+    _declare_source(element, _FROM_CODE)
     with _checked_sources():
         ConfigRepository(copy.deepcopy(csp))
         element.path = "pkg://hydra.conf"
@@ -569,7 +503,7 @@ def test_search_path_hook_declares_its_sources(hydra_restore_singletons: Any) ->
     csp = create_config_search_path_from_sources(["pkg://hydra.conf.hydra"])
     with _checked_sources():
         ConfigRepository(csp)
-    with _config_load_guard():
+    with _checked_sources(), _config_load_guard():
         with raises(HydraException, match="Cannot declare a config source"):
             create_config_search_path_from_sources([])
 
@@ -577,6 +511,7 @@ def test_search_path_hook_declares_its_sources(hydra_restore_singletons: Any) ->
 def test_config_module_import_cannot_register_plugins(
     tmp_path: Path, monkeypatch: MonkeyPatch, hydra_restore_singletons: Any
 ) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy
     from hydra.errors import HydraException
 
     (tmp_path / "registers_plugin_cfg.py").write_text(
@@ -591,22 +526,28 @@ def test_config_module_import_cannot_register_plugins(
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     with warns(UserWarning, match="Error importing registers_plugin_cfg"):
-        with raises(HydraException, match="Cannot register a plugin while Hydra"):
+        granted = AuthorizationPolicy(
+            allowed_search_path_entries=["structured://registers_plugin_cfg"]
+        )
+        with (
+            granted,
+            raises(HydraException, match="Cannot register a plugin while Hydra"),
+        ):
             ConfigRepository(_search_path("structured://registers_plugin_cfg"))
     repo = ConfigRepository(_search_path("structured://stores_config_cfg"))
     assert repo.config_exists("stored_by_import")
 
 
 def test_malformed_declared_source_stays_undeclared() -> None:
-    from hydra._internal.authorization import _declare_source, _is_declared
+    from hydra._internal.authorization import _FROM_CODE, _declaration, _declare_source
 
     element = _search_path("pkg://bad..name").get_path()[0]
-    _declare_source(element, "initializer")
-    assert not _is_declared(element)
+    _declare_source(element, _FROM_CODE)
+    assert _declaration(element) is None
     declared = _search_path("pkg://good").get_path()[0]
-    _declare_source(declared, "initializer")
+    _declare_source(declared, _FROM_CODE)
     declared.path = "pkg://bad..name"
-    assert not _is_declared(declared)
+    assert _declaration(declared) is None
 
 
 class _ScopedSource(FileConfigSource):
@@ -627,7 +568,7 @@ def test_each_call_rechecks_custom_source_implementation(
         create_config_search_path_from_sources([f"scoped://{tmp_path}"])
     )
     CachingConfigRepository(repo)
-    with AuthorizationPolicy(plugins=replace([])):
+    with AuthorizationPolicy(allowed_plugins=replace([])):
         with raises(HydraException, match="Config source _ScopedSource"):
             CachingConfigRepository(repo)
 
@@ -635,40 +576,55 @@ def test_each_call_rechecks_custom_source_implementation(
 def test_declarations_are_refused_during_config_load_without_hooks(
     hydra_restore_singletons: Any,
 ) -> None:
-    from hydra._internal.authorization import _config_load_guard, _declare_source
+    from hydra._internal.authorization import (
+        _FROM_CODE,
+        _config_load_guard,
+        _declare_source,
+    )
     from hydra.errors import HydraException
 
     element = _search_path("pkg://hydra.conf").get_path()[0]
-    with _config_load_guard():
+    with _checked_sources(), _config_load_guard():
         with raises(HydraException, match="Cannot declare a config source"):
-            _declare_source(element, "call")
+            _declare_source(element, _FROM_CODE)
 
 
-def test_granted_file_spelling_must_resolve_to_its_key(
+def test_file_source_opens_the_folder_that_its_grant_names(
     tmp_path: Path, hydra_restore_singletons: Any
 ) -> None:
     from hydra._internal.authorization import AuthorizationPolicy, replace
     from hydra.errors import ConfigCompositionException
 
-    if os.name == "nt":
-        # Windows realpath collapses '..' before resolving links, so the source
-        # opens the granted directory and the spellings cannot diverge.
-        skip("POSIX resolves links before '..'")
     Plugins.instance()  # registers the core config sources
-
     trusted = tmp_path / "trusted"
     outside = tmp_path / "outside" / "child"
     trusted.mkdir()
     outside.mkdir(parents=True)
+    (trusted / "config.yaml").write_text("in: trusted\n")
+    (outside.parent / "config.yaml").write_text("in: outside\n")
     try:
         (trusted / "link").symlink_to(outside, target_is_directory=True)
     except OSError:
         skip("symlinks are unavailable")
-    granted = AuthorizationPolicy(allowed_search_path_entries=replace([str(trusted)]))
-    with granted:
-        ConfigRepository(_search_path(str(trusted)))
-        with raises(ConfigCompositionException, match="resolves outside"):
-            ConfigRepository(_search_path(f"{trusted}/link/.."))
+    with AuthorizationPolicy(
+        allowed_search_path_entries=replace([f"file://{trusted}"])
+    ):
+        for spelling in (
+            f"{trusted}",
+            f"{trusted}/link/..",
+            f"file://{trusted}/link/..",
+        ):
+            repository = ConfigRepository(_search_path(spelling))
+            loaded = repository.load_config("config")
+            assert loaded is not None
+            assert loaded.config == {"in": "trusted"}
+        # Following a link does not approve its target as a source.
+        for target in (f"{trusted}/link", str(outside), str(outside.parent)):
+            with raises(ConfigCompositionException, match="is not authorized"):
+                ConfigRepository(_search_path(target))
+    # The text rule does not depend on the policy.
+    source = FileConfigSource("test", f"{trusted}/link/..")
+    assert source.load_config("config").config == {"in": "trusted"}
 
 
 class _RegistersOnCopy(_ScopedSource):
@@ -687,5 +643,8 @@ def test_caching_repository_copies_sources_under_the_guard(
     repo = ConfigRepository(
         create_config_search_path_from_sources([f"scoped://{tmp_path}"])
     )
-    with raises(HydraException, match="Cannot register a plugin while Hydra"):
+    with (
+        _checked_sources(),
+        raises(HydraException, match="Cannot register a plugin while Hydra"),
+    ):
         CachingConfigRepository(repo)

@@ -17,7 +17,9 @@ _MIN_SUPPORTED_VERSION_BASE = "1.3"
 
 _VERSION_PATTERN = re.compile(
     r"(?P<major>[0-9]+)\.(?P<minor>[0-9]+)"
-    r"(?:\.[0-9]+(?:rc[0-9]+|\.dev[0-9]+)?)?"
+    # A patch version may have the pre, post, dev and local suffixes of PEP 440.
+    r"(?:\.[0-9]+(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?"
+    r"(?:\+[a-zA-Z0-9]+(?:[-_.][a-zA-Z0-9]+)*)?)?"
 )
 
 

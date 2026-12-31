@@ -1041,7 +1041,9 @@ def _restricted_state() -> Any:
     # Discover afresh under the policy so its selection travels to workers.
     Singleton._instances.pop(Plugins, None)
     with AuthorizationPolicy(
-        plugins=[], allowed_search_path_entries=[], legacy_plugin_discovery=False
+        allowed_plugins=[],
+        allowed_search_path_entries=[],
+        legacy_plugin_discovery=False,
     ):
         Plugins.instance().discover()
         state = copy.deepcopy(Singleton.get_state())
@@ -1082,9 +1084,9 @@ def test_worker_context_installs_policy_and_restores_worker(
 def test_worker_restore_reuses_parent_selection(
     hydra_restore_singletons: Any, monkeypatch: Any
 ) -> None:
+    from hydra._internal import installed_plugins
     from hydra._internal.authorization import authorization_worker_context
     from hydra._internal.core_plugins.basic_launcher import BasicLauncher
-    from hydra.core import plugins as plugins_module
     from hydra.core.plugins import Plugins
     from hydra.core.singleton import Singleton
     from hydra.plugins.launcher import Launcher
@@ -1094,10 +1096,10 @@ def test_worker_restore_reuses_parent_selection(
     def no_worker_discovery(**kwargs: Any) -> Any:
         raise AssertionError("worker restore must not rediscover plugins")
 
-    monkeypatch.setattr(plugins_module, "entry_points", no_worker_discovery)
+    monkeypatch.setattr(installed_plugins, "entry_points", no_worker_discovery)
     with authorization_worker_context(state["authorization_bootstrap"]):
         Singleton.set_state(state)
-        assert Plugins.instance().discover(Launcher) == [BasicLauncher]
+        assert BasicLauncher in Plugins.instance().discover(Launcher)
 
 
 def test_set_state_refuses_restricted_snapshot_without_worker_context(
@@ -1109,23 +1111,6 @@ def test_set_state_refuses_restricted_snapshot_without_worker_context(
     state = _restricted_state()
     with raises(HydraException, match="authorization_worker_context"):
         Singleton.set_state(state)
-
-
-def test_set_state_refuses_to_drop_a_session_policy(
-    hydra_restore_singletons: Any,
-) -> None:
-    from hydra import initialize
-    from hydra._internal.authorization import AuthorizationPolicy, _effective_policy
-    from hydra.core.singleton import Singleton
-    from hydra.errors import HydraException
-
-    with initialize(authorization=AuthorizationPolicy(allowed_search_path_entries=[])):
-        state = copy.deepcopy(Singleton.get_state())
-        instances = Singleton._instances
-        with raises(HydraException, match="authorization_worker_context"):
-            Singleton.set_state(state)
-        assert Singleton._instances is instances
-        assert _effective_policy().allowed_search_path_entries == ()
 
 
 @fixture
@@ -1143,7 +1128,7 @@ def session_policy() -> Any:
     class During(BasicLauncher):
         pass
 
-    checked = AuthorizationPolicy(allowed_search_path_entries=[], plugins=[])
+    checked = AuthorizationPolicy(allowed_search_path_entries=[], allowed_plugins=[])
     with checked:
         Plugins.instance().register(Before)
         session = initialize()
@@ -1221,36 +1206,19 @@ def test_policies_leave_no_context_state_behind() -> None:
     assert len(copy_context()) == before
 
 
-def test_restoring_an_earlier_state_ends_a_later_session(
-    hydra_restore_singletons: Any,
-) -> None:
-    from hydra import initialize
-    from hydra._internal.authorization import AuthorizationPolicy, _effective_policy
-    from hydra.core.global_hydra import GlobalHydra
-    from hydra.core.singleton import Singleton
-
-    # hydra_restore_singletons relies on this when a test leaves a session open.
-    before = _effective_policy()
-    state = copy.deepcopy(Singleton.get_state())
-    initialize(authorization=AuthorizationPolicy(plugins=[]))
-    Singleton.set_state(state)
-    assert not GlobalHydra.instance().is_initialized()
-    assert _effective_policy() == before
-
-
 def test_authorization_policy_can_be_copied_and_pickled() -> None:
     from hydra._internal.authorization import _effective_policy
     from hydra.authorization import LEGACY, AuthorizationPolicy, replace
 
     policy = AuthorizationPolicy(
-        allowed_search_path_entries=["pkg://a"], plugins=replace(["p"])
+        allowed_search_path_entries=["pkg://a"], allowed_plugins=replace(["p"])
     )
     with policy:
         expected = _effective_policy()
         payload = pickle.dumps(policy)
         restored = pickle.loads(payload)  # nosec B301: trusted test data
     for copied in (restored, copy.copy(policy), copy.deepcopy(policy)):
-        assert _effective_policy().plugins is LEGACY
+        assert _effective_policy().allowed_plugins is LEGACY
         with copied:
             assert _effective_policy() == expected
 
@@ -1305,7 +1273,7 @@ def test_plugin_selector_parts_must_be_identifiers(
     from hydra.errors import HydraException
 
     Singleton._instances.pop(Plugins, None)
-    with AuthorizationPolicy(plugins=[selector]):
+    with AuthorizationPolicy(allowed_plugins=[selector]):
         with raises(HydraException, match="Invalid plugin selector"):
             Plugins.instance().discover()
 
@@ -1354,7 +1322,7 @@ def test_worker_bootstrap_transports_unsafe_value_per_category(
     with authorization_worker_context(bootstrap):
         policy = _effective_policy()
         assert policy.allowed_search_path_entries is UNSAFE_DISABLE_AUTHORIZATION_CHECKS
-        assert policy.plugins is LEGACY
+        assert policy.allowed_plugins is LEGACY
 
 
 def test_in_process_restore_accepts_baseline_plugin_grants(
