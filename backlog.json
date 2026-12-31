@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-31",
-  "generated_at": "2026-12-31T22:33:55Z",
+  "generated_at": "2026-12-31T22:36:35Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 57,
@@ -138,6 +138,10 @@
         {
           "number": 3663,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3663"
+        },
+        {
+          "number": 3664,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3664"
         }
       ],
       "created": "2026-11-02",
@@ -3087,6 +3091,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-31T22:36:35Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3664"
+    },
+    {
       "ts": "2026-12-31T22:11:32Z",
       "kind": "pr",
       "issue": 3606,
@@ -4734,18 +4746,6 @@
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1749",
       "title": "tests: Use multiline regex search instead of assert_regex_match",
       "detail": "linked #3499"
-    },
-    {
-      "ts": "2026-10-01T08:28:36Z",
-      "kind": "status",
-      "issue": 1749,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1749",
-      "title": "tests: Use multiline regex search instead of assert_regex_match",
-      "detail": "not started → in progress",
-      "pr": {
-        "number": 3499,
-        "url": "https://github.com/hydra-ecosystem/hydra/pull/3499"
-      }
     }
   ]
 }
