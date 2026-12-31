@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-31",
-  "generated_at": "2026-12-31T22:07:41Z",
+  "generated_at": "2026-12-31T22:11:32Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 57,
@@ -134,6 +134,10 @@
         {
           "number": 3662,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3662"
+        },
+        {
+          "number": 3663,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3663"
         }
       ],
       "created": "2026-11-02",
@@ -3083,6 +3087,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-31T22:11:32Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3663"
+    },
+    {
       "ts": "2026-12-31T21:25:54Z",
       "kind": "pr",
       "issue": 3606,
@@ -4734,13 +4746,6 @@
         "number": 3499,
         "url": "https://github.com/hydra-ecosystem/hydra/pull/3499"
       }
-    },
-    {
-      "ts": "2026-10-01T07:23:34Z",
-      "kind": "closed",
-      "issue": 3220,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3220",
-      "title": "Consider promoting callbacks out of experimental"
     }
   ]
 }
