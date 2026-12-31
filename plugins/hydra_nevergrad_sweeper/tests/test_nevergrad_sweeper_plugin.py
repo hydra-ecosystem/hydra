@@ -1,6 +1,7 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import sys
 import warnings
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from hydra.plugins.sweeper import Sweeper
 from hydra.test_utils.test_utils import (
     TSweepRunner,
     chdir_plugin_root,
+    check_config_text_is_not_code,
     run_process,
     run_python_script,
 )
@@ -287,3 +289,21 @@ def test_process_parameter_config_supports_scalar_dict() -> None:
         parametrization["key"],
     )
     assert overrides == []
+
+
+def test_config_text_is_not_code(tmp_path: Path) -> None:
+    sweeper = "hydra.sweeper"
+    keys = [f"{sweeper}.optim.{f.name}" for f in fields(OptimConf)]
+    values = [f"{sweeper}.params.y", f"{sweeper}.parametrization.y"]
+    check_config_text_is_not_code(
+        tmp_path,
+        [
+            "hydra/sweeper=nevergrad",
+            "hydra.sweeper.optim.optimizer=OnePlusOne",
+            "hydra.sweeper.optim.budget=2",
+            "hydra.sweeper.optim.num_workers=2",
+            "+x=choice(1,2)",
+        ],
+        settings=[*keys, *values],
+        nested=values,
+    )

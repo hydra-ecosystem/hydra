@@ -64,6 +64,14 @@ def register_my_plugin() -> None:
     Plugins.instance().register(MyPlugin)
 ```
 
+### Permission to load a plugin
+
+An application must [allow your plugin](../authorization.md#other-plugins). In Hydra 1.4
+it warns by default when the permission is missing, and Hydra 1.5 does not load the
+plugin. Tell your users the entry-point name, and what your plugin does with text from a
+config. A plugin that turns config text into code or commands gives this power to
+everyone who can write the config.
+
 ## Launcher worker authorization
 
 A launcher that runs jobs in other processes or on other hosts must run each

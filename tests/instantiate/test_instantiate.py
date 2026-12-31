@@ -40,6 +40,7 @@ from pytest import MonkeyPatch, fixture, mark, param, raises, skip, warns
 
 from hydra._internal import authorization, execution_policy
 from hydra._internal.authorization import AuthorizationPolicy
+from hydra._internal.installed_plugins import official_plugins
 from hydra._internal.instantiate import _instantiate2
 from hydra._internal.instantiate._instantiate2 import _resolve_target
 from hydra.errors import HydraException, InstantiationException
@@ -3601,7 +3602,11 @@ _AUTHORIZATION_FIELDS = (
 
 
 def _active(field: str) -> Any:
-    return authorization._effective_policy().granted(field)
+    """The permissions in effect, without the official plugins that are installed."""
+    granted = authorization._effective_policy().granted(field)
+    if isinstance(granted, tuple):
+        granted = tuple(g for g in granted if g not in official_plugins())
+    return granted
 
 
 def _policy(**fields: Any) -> AuthorizationPolicy:

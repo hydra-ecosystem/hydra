@@ -4,7 +4,11 @@ from pathlib import Path
 
 from hydra import initialize
 from hydra.core.global_hydra import GlobalHydra
-from hydra.test_utils.test_utils import chdir_plugin_root, run_python_script
+from hydra.test_utils.test_utils import (
+    chdir_plugin_root,
+    check_config_text_is_not_code,
+    run_python_script,
+)
 
 chdir_plugin_root()
 
@@ -40,3 +44,20 @@ def test_example_app_loads_its_config(tmp_path: Path) -> None:
 
     assert "Info level message" in stdout
     assert (tmp_path / "my_app.log").exists()
+
+
+def test_config_text_is_not_code(tmp_path: Path) -> None:
+    formatter = "hydra.job_logging.formatters.colorlog"
+    check_config_text_is_not_code(
+        tmp_path,
+        ["hydra/job_logging=colorlog", "hydra/hydra_logging=colorlog", "+x=1,2"],
+        settings=[
+            f"{formatter}.format",
+            f"{formatter}.log_colors.INFO",
+            f"{formatter}.datefmt",
+            f"{formatter}.style",
+            f"{formatter}.secondary_log_colors",
+            "hydra.job_logging.handlers.console.stream",
+        ],
+        nested=[f"{formatter}.log_colors", f"{formatter}.secondary_log_colors"],
+    )

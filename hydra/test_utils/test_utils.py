@@ -447,3 +447,59 @@ def assert_multiline_regex_search(
         print(string)
         print("-------------------------------")
         assert False, "Regex pattern did not match"
+
+
+_CONFIG_TEXT_APP = """
+import json
+import sys
+from pathlib import Path
+
+import hydra
+from hydra.authorization import AuthorizationPolicy
+
+
+@hydra.main()
+def app(cfg):
+    Path(sys.argv[0]).with_name("job").touch()
+    return 1.0
+
+
+if __name__ == "__main__":
+    for overrides in json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")):
+        sys.argv = [sys.argv[0], "-m", *overrides]
+        try:
+            with AuthorizationPolicy.strict():
+                app()
+        except SystemExit:
+            print("refused", overrides[-1])
+"""
+
+
+def check_config_text_is_not_code(
+    directory: Path, overrides: list[str], settings: list[str], nested: list[str]
+) -> None:
+    """Put code into settings of an official plugin, under the default permissions.
+
+    :param overrides: overrides that select the plugin and make a valid sweep
+    :param settings: keys that get text with Python code
+    :param nested: keys of type Any, or in a dict, that get a node with a _target_
+    """
+    import json
+
+    ran = (directory / "ran").as_posix()
+    text = f"\"__import__('pathlib').Path('{ran}').touch()\""
+    node = f"{{_target_:builtins.open,file:'{ran}',mode:w}}"
+    sweep = [*overrides, f"hydra.sweep.dir='{(directory / 'sweep').as_posix()}'"]
+    runs = [sweep]
+    runs += [[*sweep, f"++{key}={text}"] for key in settings]
+    runs += [[*sweep, f"++{key}={node}"] for key in nested]
+    app = directory / "app.py"
+    app.write_text(_CONFIG_TEXT_APP, encoding="utf-8")
+    (directory / "runs.json").write_text(json.dumps(runs), encoding="utf-8")
+    out, _ = run_python_script(
+        [str(app), str(directory / "runs.json")], allow_warnings=True
+    )
+    # The plugin itself works with only the default permissions.
+    assert (directory / "job").exists()
+    assert f"refused {sweep[-1]}" not in out.splitlines()
+    assert not (directory / "ran").exists()
