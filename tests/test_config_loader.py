@@ -1216,7 +1216,7 @@ def test_config_derived_source_requests_cannot_grant(
         compose()
         return
     with _checked_sources():
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             compose()
 
 
@@ -1245,11 +1245,11 @@ def test_sweep_recomposition_reuses_invocation_selections(source_configs: Any) -
         loader.load_configuration("plain", [f"hydra.searchpath=[{other}]"], RunMode.RUN)
         loader.load_configuration("plain", [], RunMode.RUN)
         assert sweep_job(master).grp.extra == 1
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             sweep_job(master, f"hydra.searchpath=[{other}]")
         # A new activated invocation without the selection replaces it.
         loader._load_configuration("plain", [], RunMode.RUN, True, True, False, True)
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             sweep_job(master)
 
 
@@ -1289,9 +1289,9 @@ def test_retained_selections_only_authorize_sweep_recomposition(
             "plain", [selected], RunMode.MULTIRUN, True, True, False, True
         )
         # requests.yaml asks for the same source from config: still a request.
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             loader.load_configuration("requests", [], RunMode.RUN)
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             loader._load_configuration(
                 "requests", [], RunMode.RUN, True, True, False, True
             )
@@ -1314,7 +1314,7 @@ def test_config_searchpath_resolution_runs_under_the_guard(source_configs: Any) 
     from hydra.errors import HydraException
 
     def grant(_: str) -> str:
-        with AuthorizationPolicy(plugins=["x"]):
+        with AuthorizationPolicy(allowed_plugins=["x"]):
             return str(source_configs / "extra")
 
     OmegaConf.register_resolver("slice7_grant", grant, replace=True)

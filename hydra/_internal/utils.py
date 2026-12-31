@@ -546,12 +546,18 @@ def _plugin_selectors(value: str) -> list[str]:
 @contextmanager
 def _invocation_policy(args: argparse.Namespace) -> Iterator[None]:
     """Apply --authorize-plugin grants for this invocation, before discovery."""
-    from hydra._internal.authorization import AuthorizationPolicy
-
-    selectors = list(
-        dict.fromkeys(s for value in args.authorize_plugin or [] for s in value)
+    from hydra._internal.authorization import (
+        _CommandLineGrant,
+        _Delta,
+        _policy_from_delta,
     )
-    with AuthorizationPolicy(plugins=selectors) if selectors else nullcontext():
+
+    selectors = tuple(
+        _CommandLineGrant(s)
+        for s in dict.fromkeys(s for v in args.authorize_plugin or [] for s in v)
+    )
+    policy = _policy_from_delta(_Delta(allowed_plugins=selectors or None))
+    with policy if selectors else nullcontext():
         yield
 
 
@@ -564,11 +570,21 @@ def _run_hydra(
     caller_stack_depth: int = 2,
     config_search_path: Sequence[str] | None = None,
 ) -> None:
-    from hydra._internal.authorization import _InitializationFrame
+    from hydra._internal.authorization import (
+        _baseline_grants,
+        _describe_policy,
+        _effective_policy,
+        _InitializationFrame,
+    )
     from hydra.core.global_hydra import GlobalHydra
     from hydra.core.override_parser.overrides_parser import OverridesParser
 
     from .hydra import Hydra
+
+    if args.info == "authorization":
+        # Before any config source or plugin is loaded.
+        print(_describe_policy(_effective_policy(_baseline_grants())))
+        return
 
     saved_overrides: list[str] = []
     if args.experimental_rerun is not None:
@@ -952,6 +968,7 @@ def get_args_parser() -> argparse.ArgumentParser:
     info_choices = [
         "all",
         "aliases",
+        "authorization",
         "config",
         "defaults",
         "defaults-tree",

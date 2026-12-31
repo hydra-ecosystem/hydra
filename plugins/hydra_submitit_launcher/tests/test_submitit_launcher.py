@@ -216,7 +216,7 @@ def test_resubmission_carries_authorization_bootstrap() -> None:
     from hydra.types import HydraContext
 
     Singleton._instances.pop(Plugins, None)
-    with AuthorizationPolicy(plugins=[], legacy_plugin_discovery=False):
+    with AuthorizationPolicy(allowed_plugins=[], legacy_plugin_discovery=False):
         Plugins.instance().discover()
         context = HydraContext(config_loader=MagicMock(), callbacks=MagicMock())
         state = Singleton.get_state()

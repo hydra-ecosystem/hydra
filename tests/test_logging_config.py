@@ -175,7 +175,7 @@ def test_logging_blacklist_rejects_custom_factory_rce() -> None:
 
     cause = _root_cause(exc_info.value)
     assert isinstance(cause, InstantiationException)
-    assert "Target 'subprocess.Popen' is blacklisted" in str(cause)
+    assert "need permission:\n  'subprocess.Popen'" in str(cause)
 
 
 def test_logging_blacklist_rejects_handler_class_rce() -> None:
@@ -188,7 +188,7 @@ def test_logging_blacklist_rejects_handler_class_rce() -> None:
 
     cause = _root_cause(exc_info.value)
     assert isinstance(cause, InstantiationException)
-    assert "Target 'subprocess.Popen' is blacklisted" in str(cause)
+    assert "need permission:\n  'subprocess.Popen'" in str(cause)
 
 
 @mark.parametrize(
@@ -219,17 +219,13 @@ def test_logging_whitelist_rejects_unlisted_factory() -> None:
         with raises(ValueError, match="Unable to configure handler") as exc_info:
             configure_log(config)
 
-    assert "Logging target 'tests.test_logging_config.CustomHandler'" in str(
+    assert "need permission:\n  'tests.test_logging_config.CustomHandler'" in str(
         exc_info.value
     )
-    assert "is not in the Hydra execution whitelist" in str(exc_info.value)
     cause = _root_cause(exc_info.value)
     assert isinstance(cause, InstantiationException)
     message = str(cause)
-    assert "Logging target 'tests.test_logging_config.CustomHandler'" in message
-    assert "is not in the Hydra execution whitelist" in message
-    assert "execution_whitelist= on @hydra.main()" in message
-    assert "hydra.utils.execution_whitelist()" in message
+    assert "need permission:\n  'tests.test_logging_config.CustomHandler'" in message
     assert "advanced/execution_whitelist/" in message
 
 
@@ -247,7 +243,7 @@ def test_logging_uses_shared_authorization_execution_category() -> None:
     target = "tests.test_logging_config.CustomHandler"
 
     with AuthorizationPolicy(execution_whitelist=[target]):
-        with AuthorizationPolicy(plugins=replace([])):
+        with AuthorizationPolicy(allowed_plugins=replace([])):
             configure_log(config)
         assert isinstance(logging.getLogger().handlers[0], CustomHandler)
         with AuthorizationPolicy(execution_whitelist=replace([])):
@@ -914,7 +910,7 @@ def test_logging_queue_listener_result_uses_execution_whitelist(
 def test_logging_ext_value_uses_execution_whitelist() -> None:
     configurator = HydraDictConfigurator({}, ())
 
-    with raises(InstantiationException, match="Logging target 'os.environ'.*not in"):
+    with raises(InstantiationException, match="need permission:\n  'os.environ'"):
         configurator.convert("ext://os.environ")
 
 
@@ -928,15 +924,14 @@ def test_logging_resolved_alias_cannot_hide_unlisted_target(
         with raises(ValueError, match="Unable to configure handler") as exc_info:
             configure_log(config)
 
-    assert "Logging target 'os.system'" in str(exc_info.value)
-    assert "not in the Hydra execution whitelist" in str(exc_info.value)
+    assert "need permission:\n  'os.system (resolved from" in str(exc_info.value)
     cause = _root_cause(exc_info.value)
     assert isinstance(cause, InstantiationException)
-    assert "Logging target 'os.system'" in str(cause)
-    assert "not in the Hydra execution whitelist" in str(cause)
+    assert "need permission:\n  'os.system (resolved from" in str(cause)
+    assert "need permission" in str(cause)
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_cannot_mutate_os_environ_in_legacy_mode(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -961,7 +956,7 @@ def test_logging_cannot_mutate_os_environ_in_legacy_mode(
     assert data == {}
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_cannot_mutate_os_environ_through_call_wrapper_in_legacy_mode(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -986,7 +981,7 @@ def test_logging_cannot_mutate_os_environ_through_call_wrapper_in_legacy_mode(
     assert data == {}
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_cannot_mutate_os_environ_through_partial_in_legacy_mode(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -1016,7 +1011,7 @@ def test_logging_cannot_mutate_os_environ_through_partial_in_legacy_mode(
     assert data == {}
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_configured_property_cannot_mutate_os_environ_in_legacy_mode(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -1056,7 +1051,7 @@ def test_logging_configured_property_cannot_mutate_os_environ_in_legacy_mode(
     assert data == {}
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_cannot_mutate_os_environ_with_keyword_receiver_in_legacy_mode(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -1098,7 +1093,7 @@ def test_logging_unsafe_disable_execution_checks_is_explicit_escape_hatch() -> N
 def test_logging_without_whitelist_warns() -> None:
     config = _logging_config({"class": "tests.test_logging_config.CustomHandler"})
 
-    with warns(UserWarning, match="logging without an execution whitelist") as records:
+    with warns(UserWarning, match="targets that need permission") as records:
         configure_log(config)
 
     assert Path(records[0].filename) == Path(__file__)
@@ -1109,7 +1104,7 @@ def test_non_callable_logging_target_without_whitelist_warns() -> None:
         {"class": "logging.StreamHandler", "stream": "ext://os.environ"}
     )
 
-    with warns(UserWarning, match="logging without an execution whitelist") as records:
+    with warns(UserWarning, match="targets that need permission") as records:
         configure_log(config)
 
     assert Path(records[0].filename) == Path(__file__)
@@ -1190,11 +1185,11 @@ def test_logging_environment_factory_needs_explicit_authorization(
         assert data == {b"NEW": b"value"}
     else:
         assert isinstance(cause, InstantiationException)
-        assert "not in the Hydra execution whitelist" in str(cause)
+        assert "need permission" in str(cause)
         assert data == {}
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_factory_invocation_uses_argument_checks_in_legacy_mode() -> None:
     config = _logging_config(
         {"()": "unittest.mock.NonCallableMock", "return_value": "unsafe"}
@@ -1209,7 +1204,7 @@ def test_logging_factory_invocation_uses_argument_checks_in_legacy_mode() -> Non
     assert "unsafe parameters: return_value" in str(cause)
 
 
-@mark.filterwarnings("ignore:Hydra configured Python logging:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_logging_handler_class_invocation_uses_argument_checks_in_legacy_mode() -> None:
     config = _logging_config(
         {"class": "unittest.mock.NonCallableMock", "return_value": "unsafe"}
@@ -1231,7 +1226,7 @@ def test_source_and_plugin_opt_outs_do_not_authorize_logging_targets() -> None:
     unsafe = UNSAFE_DISABLE_AUTHORIZATION_CHECKS
     with AuthorizationPolicy(
         allowed_search_path_entries=unsafe,
-        plugins=unsafe,
+        allowed_plugins=unsafe,
         execution_whitelist=[],
     ):
         with raises(ValueError, match="Unable to configure handler"):

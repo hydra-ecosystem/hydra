@@ -268,7 +268,9 @@ def test_source_grants_are_canonical_at_capture(
     policy = AuthorizationPolicy(allowed_search_path_entries=["conf"])
     monkeypatch.chdir("/")
     with policy:
-        granted = authorization._effective_policy().allowed_search_path_entries
+        granted = authorization._effective_policy().granted(
+            "allowed_search_path_entries"
+        )
     assert granted == (authorization._source_key(str(tmp_path / "conf")),)
     with raises(ConfigCompositionException, match="Invalid config source"):
         AuthorizationPolicy(allowed_search_path_entries=["pkg://a..b"])
