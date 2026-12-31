@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-31",
-  "generated_at": "2026-12-31T20:51:03Z",
+  "generated_at": "2026-12-31T20:55:02Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 57,
@@ -126,6 +126,10 @@
         {
           "number": 3660,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3660"
+        },
+        {
+          "number": 3661,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3661"
         }
       ],
       "created": "2026-11-02",
@@ -3075,6 +3079,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-31T20:55:02Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3661"
+    },
+    {
       "ts": "2026-12-31T20:11:44Z",
       "kind": "pr",
       "issue": 3606,
@@ -4724,13 +4736,6 @@
       "issue": 3498,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3498",
       "title": "Evaluate promoting callbacks out of experimental after Hydra 1.4"
-    },
-    {
-      "ts": "2026-10-01T06:35:44Z",
-      "kind": "closed",
-      "issue": 3406,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3406",
-      "title": "[Docs] Document hydra/env and using it with a SearchPathPlugin"
     }
   ]
 }
