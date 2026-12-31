@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-31",
-  "generated_at": "2026-12-31T17:44:27Z",
+  "generated_at": "2026-12-31T18:16:19Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 57,
@@ -118,6 +118,10 @@
         {
           "number": 3658,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3658"
+        },
+        {
+          "number": 3659,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3659"
         }
       ],
       "created": "2026-11-02",
@@ -3067,6 +3071,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-31T18:16:19Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3659"
+    },
+    {
       "ts": "2026-12-31T17:18:18Z",
       "kind": "pr",
       "issue": 3606,
@@ -4714,13 +4726,6 @@
       "issue": 3361,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3361",
       "title": "Show user frames in default instantiation error tracebacks"
-    },
-    {
-      "ts": "2026-10-01T06:35:44Z",
-      "kind": "closed",
-      "issue": 3324,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3324",
-      "title": "Align bundled plugin dependencies with Hydra release lines"
     }
   ]
 }
