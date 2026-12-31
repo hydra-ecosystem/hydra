@@ -5,7 +5,7 @@ from typing import Any
 
 from omegaconf import DictConfig, open_dict
 
-from hydra._internal.authorization import _policy_scope
+from hydra._internal.authorization import _mark_typed, _policy_scope
 from hydra.core.global_hydra import GlobalHydra
 from hydra.types import RunMode
 
@@ -44,7 +44,7 @@ def compose(
         Plugins.instance()._current_policy()
         cfg = gh.hydra.compose_config(
             config_name=config_name,
-            overrides=overrides,
+            overrides=_mark_typed(overrides),
             run_mode=RunMode.RUN,
             from_shell=False,
             with_log_configuration=False,

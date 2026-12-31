@@ -423,7 +423,7 @@ def instantiate(
         None
         if execution_whitelist is UNSAFE_DISABLE_EXECUTION_CHECKS
         else _validated_execution_policy(
-            "3fecc3e802c760494da9c6ed6ab0fc4bf180acb63bb974ff185f054cc6256d5e"
+            "c9cce2541e4ce2e5cde3d841e48275efe94f1858ad9d0314e608fa695fc7a8ec"
         )
     )
     token = _ISOLATE_CONFIG_ARGUMENTS.set(

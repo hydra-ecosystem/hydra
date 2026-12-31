@@ -59,10 +59,11 @@ is special syntax for `config_search_path`, not a config-source scheme for
 requires `file://` paths to be absolute. The deprecated
 `initialize_config_search_path()` accepts the same entries.
 
-Trusted code or the command line declares initial sources, `--config-dir` and
-literal `hydra.searchpath` overrides. A `hydra.searchpath` list in a config file only
-requests sources; under a checked
-[authorization policy](authorization.md#config-sources) it needs a grant.
+Trusted code declares the initial sources, and the command line can add one with
+`--config-dir`. A `hydra.searchpath` list, in a config file or an override, only requests
+sources. Each one needs a permission in the
+[authorization policy](authorization.md#config-sources). Hydra 1.4 warns by default when
+it is missing, and Hydra 1.5 refuses the source.
 
 ### Links in config folders
 

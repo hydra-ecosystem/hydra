@@ -20,10 +20,12 @@ Setting it in a config selected by the Defaults List results in an error.
 You can also set it on the command line; that value **replaces**, rather than
 appends to, the list in the primary config.
 
-Entries from a config file are requests. Under a checked
-[authorization policy](../authorization.md#config-sources), each one needs a
-grant in `allowed_search_path_entries`. A literal command-line or `compose()`
-override is declared by the caller and needs no grant.
+If you pass several overrides, the last one wins. A [rerun](../../experimental/rerun.md)
+uses a `hydra.searchpath` that you type instead of the saved one.
+
+An entry is a request, in a config file and in an override. Each one needs a permission
+in the [authorization policy](../authorization.md#config-sources) of the application.
+Hydra 1.4 warns by default when it is missing, and Hydra 1.5 refuses the source.
 
 ### With `config_search_path`
 

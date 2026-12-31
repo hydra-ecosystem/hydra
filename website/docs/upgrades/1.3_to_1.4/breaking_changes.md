@@ -73,8 +73,10 @@ and plugins, alongside the execution whitelist. Each category defaults to
 config source or plugin that a checked policy would refuse. Hydra 1.5 will default every category
 to empty grants.
 
-- Under a checked policy, a `hydra.searchpath` entry from a config file needs a
-  grant in `allowed_search_path_entries`.
+- Under a checked policy, a `hydra.searchpath` entry from a config file or an override
+  needs a grant in `allowed_search_path_entries`. An application can
+  [trust its command line](/docs/advanced/authorization#command-line) instead.
+- If you pass `hydra.searchpath` more than once, the last override wins.
 - Under any non-`LEGACY` category, including an execution whitelist alone, or
   with `legacy_plugin_discovery=False`, Hydra refuses launchers that do not
   install the policy in their workers before any job starts. The Ray and RQ

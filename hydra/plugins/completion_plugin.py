@@ -220,13 +220,14 @@ class CompletionPlugin(Plugin):
         from hydra._internal.config_loader_impl import ConfigLoaderImpl
         from hydra._internal.override_aliases import OverrideAliases, split_override
 
+        from .._internal.authorization import _mark_typed
         from .._internal.utils import get_args
 
         new_word = len(line) == 0 or line[-1] == " "
         parsed_args = get_args(line.split())
         if parsed_args.config_name is not None:
             config_name = parsed_args.config_name
-        words = parsed_args.overrides
+        words = _mark_typed(parsed_args.overrides)
         if new_word or len(words) == 0:
             word = ""
         else:

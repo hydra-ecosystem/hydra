@@ -10,10 +10,11 @@ config file, an interpolated value or an environment value can only request
 something. Permission comes from trusted Python code or, for config sources and
 plugins, from the command line.
 
-Hydra trusts the person who runs the command. `--config-dir`, a literal
-`hydra.searchpath=[...]` override and `--authorize-plugin` permit what they name,
-also when Python code passes a checked policy. Do not build these arguments from
-untrusted input. The command line cannot extend the execution whitelist.
+The options `--config-dir`, `--config-path` and `--authorize-plugin` permit what they
+name, also when Python code passes a checked policy. An override does not: it asks for
+something, like a config. See [Command line](#command-line) to change this. Do not build
+these arguments from untrusted input. The command line cannot extend the execution
+whitelist.
 
 Authorization has three independent categories:
 
@@ -38,7 +39,7 @@ from hydra.authorization import (
 )
 
 policy = AuthorizationPolicy(
-    allowed_search_path_entries=["pkg://my_app.extra_conf", "/opt/shared/conf"],
+    allowed_search_path_entries=["pkg://my_app.extra_conf", "file:///opt/shared/conf"],
     allowed_plugins=["joblib"],
     execution_whitelist=["my_app.models.*"],
 )
@@ -64,6 +65,8 @@ Each field accepts:
 namespace. `None` scans only when `allowed_plugins` is
 `LEGACY`. `False` never scans.
 `True` requires `allowed_plugins` to be `LEGACY` or the unsafe value.
+
+`authorize_from_overrides` decides what the [command line](#command-line) can permit.
 
 A policy is a context manager. Policies nest; leaving a policy restores the
 previous one.
@@ -102,6 +105,7 @@ allowed_plugins: checked
   joblib (command line)
 execution_whitelist: warns only
 legacy_plugin_discovery: not set
+authorize_from_overrides: not set
 ```
 
 ## Messages
@@ -190,26 +194,28 @@ Hydra always permits the sources that trusted code or the command line declares:
 - the `config_path` and `config_search_path` of `@hydra.main()` or an
   initializer, and the source of `initialize_config_dir()` or
   `initialize_config_module()`;
-- `--config-dir` on the command line;
-- a literal `hydra.searchpath=[...]` override on the command line or in a
-  `compose()` call. It applies to that invocation or call only;
+- `--config-dir` and `--config-path` on the command line;
 - entries that a `SearchPathPlugin` adds, when the plugin policy permits that
   plugin.
 
-A `hydra.searchpath` list in a config file, an interpolated value, an override
-alias, or a value saved for a rerun only requests a source. Under a checked
-policy, Hydra refuses a requested source unless `allowed_search_path_entries`
+`hydra.searchpath` only requests a source, in a config file and in an override. Under a
+checked policy, Hydra refuses a requested source unless `allowed_search_path_entries`
 grants it:
 
 ```python
 policy = AuthorizationPolicy(
-    allowed_search_path_entries=["pkg://shared_configs", "/opt/team/conf"]
+    allowed_search_path_entries=["pkg://shared_configs", "file:///opt/team/conf"]
 )
 ```
 
-Grants name exact locations. File paths are absolute or relative to the current
-directory when the policy is created. Hydra refuses a source before it reads or
-imports anything from it.
+Each entry is a full URI and names one exact location: an absolute `file://` directory,
+a `pkg://` package, a `structured://` module, or `caller://conf` for a directory next to
+the Python file that creates the policy. A path without a scheme is an error. A folder
+that a [link](search_path.md#links-in-config-folders) in a config folder points to needs
+its own entry before a config can use it as a source.
+
+Hydra checks all sources before it reads or imports anything from them, and one message
+lists all that it refuses.
 
 Evaluate a source before you grant it. Do not copy every source that an
 untrusted config requests into your policy. A `pkg://` source imports its
@@ -236,6 +242,36 @@ Entries are absolute `file://` directories, `pkg://` packages,
 relative to the declaring file or caller. All `structured://` sources read the
 same `ConfigStore`. If several modules register the same name, the last
 registration wins, whatever the source order.
+
+## Command line
+
+`authorize_from_overrides` in the policy decides what a person who runs the command, or
+who passes overrides to `compose()`, can permit:
+
+| Value | `hydra.searchpath=[...]` override | `--config-dir`, `--config-path` | `--authorize-plugin` |
+| --- | --- | --- | --- |
+| not set | asks | permit | permits |
+| `True` | permits what it names | permit | permits |
+| `False` | asks | ask | is an error |
+
+- Use `True` when the caller of the application chooses the config sources, and you trust
+  every caller. It also applies to `compose()` calls inside the application.
+- Use `False` when the arguments can come from someone else, for example from a web form.
+  Hydra then refuses a source that the command line asks for and the policy does not
+  list, also in Hydra 1.4 when the policy has no list of sources.
+
+With `True`, only text that was typed on the command line or passed to `compose()` permits
+a source, and only for that run or call. An override that contains `${`, an override
+alias, a sweeper and a saved run never do.
+
+```python
+@hydra.main(
+    config_path="conf",
+    config_name="config",
+    authorization=AuthorizationPolicy(authorize_from_overrides=True),
+)
+def app(cfg): ...
+```
 
 ## Plugins
 
@@ -267,8 +303,8 @@ session did not discover; initialize Hydra with that policy instead.
 
 Launchers that run jobs in other processes install the caller's policy in each
 worker. Under any non-`LEGACY` category, including an execution whitelist alone,
-or with `legacy_plugin_discovery=False`, Hydra refuses a launcher that does not
-support this before it starts any job. The Basic, Joblib and Submitit launchers
+or with `legacy_plugin_discovery=False` or `authorize_from_overrides=False`, Hydra
+refuses a launcher that does not support this before it starts any job. The Basic, Joblib and Submitit launchers
 support it. See
 [Launcher worker authorization](plugins/develop.md#launcher-worker-authorization).
 

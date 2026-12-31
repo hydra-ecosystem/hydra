@@ -194,6 +194,7 @@ def test_describe_policy(monkeypatch: MonkeyPatch) -> None:
         f"  {__name__}:{Registered.__qualname__} (Python)",
         "execution_whitelist: off",
         "legacy_plugin_discovery: not set",
+        "authorize_from_overrides: not set",
     ]
     with AuthorizationPolicy(allowed_plugins=replace([])):
         lines = _describe_policy(_effective_policy()).splitlines()
@@ -220,6 +221,7 @@ def test_info_authorization_reads_no_config_or_plugin(tmp_path: Path) -> None:
         "  not_installed (command line)",
         "execution_whitelist: warns only",
         "legacy_plugin_discovery: not set",
+        "authorize_from_overrides: not set",
     ]
 
 
