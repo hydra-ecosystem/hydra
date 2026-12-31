@@ -15,6 +15,11 @@ sweeps). At runtime, the path of the output directory can be
 [accessed](Intro.md#accessing-the-hydra-config) via the `hydra.runtime.output_dir` variable.
 Below are a few examples of customizing output directory patterns.
 
+Hydra writes only in [permitted folders](../advanced/authorization.md#output-folders). By
+default these are `outputs` and `multirun`. For a pattern that starts with another folder,
+the application must permit it. Hydra 1.4 warns by default when the permission is missing,
+and Hydra 1.5 refuses to start the job.
+
 ### Configuration for run
 
 Run output directory grouped by date:

@@ -5,14 +5,14 @@ sidebar_label: Authorization
 ---
 
 Hydra configs can ask Hydra to read more config sources, load plugins, call Python
-targets, set environment variables and run commands. Authorization decides which of these
+targets, set environment variables, run commands and write files. Authorization decides which of these
 requests Hydra honors. A
 config file, an interpolated value or an environment value can only request
 something. Permission comes from trusted Python code or, for config sources and
 plugins, from the command line.
 
-The options `--config-dir`, `--config-path` and `--authorize-plugin` permit what they
-name, also when Python code passes a checked policy. An override does not: it asks for
+The options `--config-dir`, `--config-path`, `--authorize-plugin` and
+`--authorize-output-dir` permit what they name, also when Python code passes a checked policy. An override does not: it asks for
 something, like a config. See [Command line](#command-line) to change this. Do not build
 these arguments from untrusted input. The command line cannot extend the execution
 whitelist.
@@ -26,6 +26,7 @@ Authorization has independent categories:
 | Execution | Python targets that `instantiate()` and logging configuration may call | `execution_whitelist` |
 | Environment variables | Variables that a config sets for a job | `allowed_env_vars` |
 | Commands | Commands that a config gives to a plugin | `allowed_commands` |
+| Output folders | Folders where Hydra writes output and log files | `allowed_output_dirs` |
 
 Permitting one category does not permit another. A config-source grant does not
 let a config call a Python target, and disabling plugin checks does not
@@ -47,6 +48,7 @@ policy = AuthorizationPolicy(
     execution_whitelist=["my_app.models.*"],
     allowed_env_vars=["OMP_NUM_THREADS"],
     allowed_commands=["module load cuda"],
+    allowed_output_dirs=["/data/runs"],
 )
 ```
 
@@ -112,6 +114,7 @@ allowed_plugins: checked
 execution_whitelist: warns only
 allowed_env_vars: warns only
 allowed_commands: warns only
+allowed_output_dirs: warns only
 legacy_plugin_discovery: not set
 authorize_from_overrides: not set
 ```
@@ -256,11 +259,11 @@ registration wins, whatever the source order.
 `authorize_from_overrides` in the policy decides what a person who runs the command, or
 who passes overrides to `compose()`, can permit:
 
-| Value | `hydra.searchpath=[...]` override | `--config-dir`, `--config-path` | `--authorize-plugin` |
-| --- | --- | --- | --- |
-| not set | asks | permit | permits |
-| `True` | permits what it names | permit | permits |
-| `False` | asks | ask | is an error |
+| Value | `hydra.searchpath=[...]` override | `--config-dir`, `--config-path` | Typed `hydra.run.dir`, `hydra.sweep.dir` | `--authorize-plugin`, `--authorize-output-dir` |
+| --- | --- | --- | --- | --- |
+| not set | asks | permit | permit | permit |
+| `True` | permits what it names | permit | permit | permit |
+| `False` | asks | ask | ask | are errors |
 
 - Use `True` when the caller of the application chooses the config sources, and you trust
   every caller. It also applies to `compose()` calls inside the application.
@@ -372,6 +375,60 @@ A plugin must ask for this check. Hydra does not find commands in a plugin that 
 [Commands from a config](plugins/develop.md#commands-from-a-config) explains it to plugin
 authors.
 
+## Output folders
+
+A config chooses where Hydra writes: the job folder, the sweep folder, the files in
+`.hydra`, and log files. It could overwrite a file that another program runs. Hydra and
+its official plugins write only in folders that have a permission, and in everything
+beneath them. The default permissions are `outputs` and `multirun` in the working
+directory where the application starts.
+
+```python
+AuthorizationPolicy(allowed_output_dirs=["/data/runs", "results", "caller://out"])
+```
+
+An entry is an absolute path, a `file://` URI, a path relative to the working directory
+where the policy is created, or `caller://` for a folder next to the Python file. There
+are no wildcards.
+
+A person who runs the application can also permit a folder:
+
+```shell
+python my_app.py hydra.run.dir=/data/runs/first
+python my_app.py --authorize-output-dir /data/runs
+```
+
+A typed `hydra.run.dir` or `hydra.sweep.dir` permits the folder that it names, when the
+text has no `${`. You can repeat `--authorize-output-dir`. The folder `/` permits every
+location, on Windows of one drive.
+
+- Hydra checks the final location, after it resolves `..` and links, just before it
+  creates or changes the file or folder.
+- A relative folder does not count when a link in it leads outside the working directory.
+  This includes `outputs`, `multirun` and a typed folder. Use an absolute path or
+  `--authorize-output-dir` for such a folder.
+- Do not permit a folder that Python or another program reads as input, for example the
+  folder of your application. A config could then change your code.
+- Some plugins give a folder to a library. Hydra checks this folder, and not what the
+  library creates in it.
+- The code of your application can write anywhere. Use
+  [`authorize_output_path()`](plugins/develop.md#output-files) to apply the same check.
+
+### Log files
+
+A log handler writes only to files in a permitted folder, also a handler that
+`execution_whitelist` permits. The handler `logging.FileHandler` of Python writes only
+files that end in `.log` or `.txt`. The formatter of a handler must be a
+`logging.Formatter`.
+
+Hydra checks the setting `filename` before it creates the handler, and the file of every
+`logging.FileHandler` or subclass after that. A rotated log file stays in the same folder.
+Hydra cannot check these cases:
+
+- a handler that builds its path in its own code: Hydra closes it after it opened the
+  file;
+- a handler that is no `logging.FileHandler` and has no setting `filename`.
+
 ## Launchers and workers
 
 Launchers that run jobs in other processes install the caller's policy in each
@@ -391,8 +448,8 @@ each call. A list turns on the checks of its category now, and `strict()` those 
 all categories.
 
 In Hydra 1.5 every category defaults to its default permissions, and `LEGACY` is
-rejected. Plugins have [official plugins](#official-plugins) as default permission. The
-other categories have none.
+rejected. Plugins have the [official plugins](#official-plugins) as default permission, and
+output folders have `outputs` and `multirun`. The other categories have none.
 The unsafe value remains available in every category.
 
 ## Execution

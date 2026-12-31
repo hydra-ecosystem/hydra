@@ -30,6 +30,7 @@ from hydra.errors import (
     ConfigCompositionException,
     HydraException,
     InstantiationException,
+    OverrideParseException,
     SearchPathException,
 )
 from hydra.types import RunMode, TaskFunction
@@ -568,18 +569,50 @@ def _invocation_policy(args: argparse.Namespace) -> Iterator[None]:
         _CommandLineGrant(s)
         for s in dict.fromkeys(s for v in args.authorize_plugin or [] for s in v)
     )
+    folders = tuple(
+        _CommandLineGrant(os.path.abspath(f)) for f in args.authorize_output_dir or []
+    )
 
     def refuse() -> None:
         raise ConfigCompositionException(
             "This application does not accept permissions from the command line: "
-            f"--authorize-plugin. See {_DOCS}/authorization/#command-line"
+            f"{'--authorize-plugin' if selectors else '--authorize-output-dir'}. "
+            f"See {_DOCS}/authorization/#command-line"
         )
 
-    if selectors and _effective_policy().authorize_from_overrides is False:
+    if (selectors or folders) and _effective_policy().authorize_from_overrides is False:
         run_and_report(refuse)
-    policy = _policy_from_delta(_Delta(allowed_plugins=selectors or None))
-    with policy if selectors else nullcontext():
+    policy = _policy_from_delta(
+        _Delta(allowed_plugins=selectors or None, allowed_output_dirs=folders or None)
+    )
+    with policy if selectors or folders else nullcontext():
         yield
+
+
+def _typed_output_dirs(overrides: Sequence[str]) -> list[str]:
+    """The folders in a hydra.run.dir or hydra.sweep.dir that a person typed."""
+    from omegaconf._utils import split_key
+
+    from hydra._internal.authorization import _TypedOverride
+    from hydra.core.override_parser.overrides_parser import OverridesParser
+
+    folders = []
+    for text in overrides:
+        if not isinstance(text, _TypedOverride) or "hydra" not in text:
+            continue
+        try:
+            override = OverridesParser.create().parse_override(text)
+        except OverrideParseException:
+            continue  # Reported when all overrides are parsed.
+        if (
+            override.package is None
+            and not override.is_delete()
+            and not override.is_sweep_override()
+            and split_key(override.key_or_group)
+            in (["hydra", "run", "dir"], ["hydra", "sweep", "dir"])
+        ):
+            folders.append(str(override.value()))
+    return folders
 
 
 def _run_hydra(
@@ -669,7 +702,10 @@ def _run_hydra(
                     _declare_source(element, _OPTION)
 
     # The invocation is a session; closing its frame restores what it replaced.
-    with run_and_report(lambda: _InitializationSession(closes_on_clear=False)) as frame:
+    typed_output_dirs = _typed_output_dirs(args.overrides)
+    with run_and_report(
+        lambda: _InitializationSession(False, typed_output_dirs)
+    ) as frame:
         search_path = run_and_report(create_search_path)
         run_and_report(add_conf_dir)
         hydra = run_and_report(
@@ -981,6 +1017,13 @@ def get_args_parser() -> argparse.ArgumentParser:
         metavar="SELECTOR[,SELECTOR...]",
         help="Authorize Hydra plugins by entry-point name or module:attribute "
         "(repeatable)",
+    )
+
+    parser.add_argument(
+        "--authorize-output-dir",
+        action="append",
+        metavar="DIR",
+        help="Authorize output to a folder and everything beneath it (repeatable)",
     )
 
     parser.add_argument(

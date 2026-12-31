@@ -226,7 +226,7 @@ class NevergradSweeperImpl(Sweeper):
             "best_evaluated_params": best[1].value,
             "best_evaluated_result": direction * best[0],
         }
-        OmegaConf.save(
+        utils._save_output(
             OmegaConf.create(results_to_serialize),
             f"{self.config.hydra.sweep.dir}/optimization_results.yaml",
         )

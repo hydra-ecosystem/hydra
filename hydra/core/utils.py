@@ -24,7 +24,7 @@ from typing import (
 
 from omegaconf import DictConfig, OmegaConf, open_dict, read_write
 
-from hydra._internal.authorization import _authorize_env
+from hydra._internal.authorization import _authorize_env, authorize_output_path
 from hydra._internal.deprecation_warning import deprecation_warning
 from hydra.core.hydra_config import HydraConfig
 from hydra.core.singleton import Singleton
@@ -82,10 +82,20 @@ def configure_log(
             logging.getLogger(logger).setLevel(logging.DEBUG)
 
 
+def _create_dir(path: Any) -> Path:
+    """Create an output folder that the policy allows, and return its real path."""
+    folder = Path(authorize_output_path(str(path)))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def _save_output(cfg: Any, path: Any) -> None:
+    """Save a config to a file that the policy allows."""
+    OmegaConf.save(cfg, authorize_output_path(path))
+
+
 def _save_config(cfg: DictConfig, filename: str, output_dir: Path) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with open(str(output_dir / filename), "w", encoding="utf-8") as file:
-        file.write(OmegaConf.to_yaml(cfg))
+    _save_output(cfg, _create_dir(output_dir) / filename)
 
 
 def _log_job_error_to_file() -> None:
@@ -193,7 +203,7 @@ def _run_job(
         assert isinstance(overrides, list)
         ret.overrides = overrides
         # handle output directories here
-        Path(str(output_dir)).mkdir(parents=True, exist_ok=True)
+        _create_dir(output_dir)
 
         _chdir = hydra_cfg.hydra.job.chdir
 

@@ -937,6 +937,7 @@ for details.
                 --config-name,-cn : Overrides the config_name specified in hydra.main()
                 --config-dir,-cd : Adds an additional config dir to the config search path
                 --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
+                --authorize-output-dir : Authorize output to a folder and everything beneath it (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
                 --info,-i : Print Hydra information [all|aliases|authorization|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
@@ -994,6 +995,7 @@ for details.
                 --config-name,-cn : Overrides the config_name specified in hydra.main()
                 --config-dir,-cd : Adds an additional config dir to the config search path
                 --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
+                --authorize-output-dir : Authorize output to a folder and everything beneath it (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
                 --info,-i : Print Hydra information [all|aliases|authorization|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)

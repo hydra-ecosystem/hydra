@@ -18,6 +18,7 @@ from hydra.test_utils.launcher_common_tests import (
 from hydra.test_utils.test_utils import (
     chdir_plugin_root,
     check_config_text_is_not_code,
+    check_output_folder,
     run_python_script,
 )
 from hydra.utils import instantiate
@@ -333,3 +334,19 @@ def test_config_text_is_not_code(tmp_path: Path) -> None:
         ],
         nested=["hydra.launcher.additional_parameters", "hydra.launcher.setup"],
     )
+
+
+@mark.parametrize("key", ["hydra.sweep.dir", "hydra.launcher.submitit_folder"])
+def test_output_folders_are_checked(key: str, tmp_path: Path) -> None:
+    (tmp_path / "work").mkdir()
+    (tmp_path / "other").mkdir(mode=0o700)
+    value = (tmp_path / "other").as_posix()
+    check_output_folder(
+        tmp_path / "work",
+        ["hydra/launcher=submitit_local", "+hydra.sweep.mode='777'", "+x=1,2"],
+        key,
+        value,
+    )
+    # The mode of a refused folder does not change either.
+    assert (tmp_path / "other").stat().st_mode & 0o777 == 0o700
+    assert not list((tmp_path / "other").iterdir())

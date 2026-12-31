@@ -17,6 +17,7 @@ from hydra.test_utils.test_utils import (
     TSweepRunner,
     chdir_plugin_root,
     check_config_text_is_not_code,
+    check_output_folder,
     run_python_script,
 )
 from joblib.externals.loky import get_reusable_executor  # type: ignore
@@ -463,3 +464,13 @@ def test_config_text_is_not_code(tmp_path: Path) -> None:
         settings=[*keys, "hydra.launcher.initializer", "hydra.launcher.context"],
         nested=["hydra.launcher.initializer", "hydra.launcher.context"],
     )
+
+
+@mark.parametrize("key", ["hydra.sweep.dir", "hydra.launcher.temp_folder"])
+def test_output_folders_are_checked(key: str, tmp_path: Path) -> None:
+    (tmp_path / "work").mkdir()
+    value = (tmp_path / "other").as_posix()
+    check_output_folder(
+        tmp_path / "work", ["hydra/launcher=joblib", "+x=1,2"], key, value
+    )
+    assert not (tmp_path / "other").exists()

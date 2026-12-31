@@ -16,6 +16,12 @@ from typing import (
 
 import numpy
 import optuna
+from hydra._internal.authorization import (
+    UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+    _effective_policy,
+    _report,
+    authorize_output_path,
+)
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.core.override_parser.types import (
     ChoiceSweep,
@@ -26,6 +32,7 @@ from hydra.core.override_parser.types import (
     Transformer,
 )
 from hydra.core.plugins import Plugins
+from hydra.core.utils import _save_output
 from hydra.plugins.sweeper import Sweeper
 from hydra.types import HydraContext, TaskFunction
 from hydra.utils import instantiate
@@ -172,6 +179,25 @@ def create_params_from_overrides(
             search_space_distributions.pop(param_name, None)
             fixed_params[param_name] = value
     return search_space_distributions, fixed_params, fixed_overrides
+
+
+def _authorize_storage(storage: Any) -> Any:
+    """Check the file of an SQLite storage, and return a URL with its real path."""
+    if not isinstance(storage, str) or not storage.startswith("sqlite"):
+        return storage
+    from sqlalchemy.engine import make_url
+
+    url = make_url(storage)
+    if url.database in (None, "", ":memory:"):
+        return storage
+    if url.database.startswith("file:") or "uri" in url.query:
+        # SQLite reads the location and options from this text itself.
+        policy = _effective_policy()
+        if policy.allowed_output_dirs is not UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+            _report("allowed_output_dirs", [f"SQLite URI: {storage}"], policy)
+        return storage
+    url = url.set(database=authorize_output_path(url.database))
+    return url.render_as_string(hide_password=False)
 
 
 class OptunaSweeperImpl(Sweeper):
@@ -345,7 +371,7 @@ class OptunaSweeperImpl(Sweeper):
 
         study = optuna.create_study(
             study_name=self.study_name,
-            storage=self.storage,
+            storage=_authorize_storage(self.storage),
             sampler=self.sampler,
             directions=cast(list[Literal["minimize", "maximize"]], directions),
             load_if_exists=True,
@@ -447,7 +473,7 @@ class OptunaSweeperImpl(Sweeper):
             log.info(f"Number of Pareto solutions: {len(best_trials)}")
             for t in best_trials:
                 log.info(f"    Values: {t.values}, Params: {t.params}")
-        OmegaConf.save(
+        _save_output(
             OmegaConf.create(results_to_serialize),
             f"{self.config.hydra.sweep.dir}/optimization_results.yaml",
         )

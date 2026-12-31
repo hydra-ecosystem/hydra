@@ -78,6 +78,9 @@ has no permission.
 - `hydra.job.env_set` needs a permission for each
   [variable](/docs/advanced/authorization#environment-variables), and the Submitit launcher
   for each [command](/docs/advanced/authorization#commands) in its settings.
+- Hydra writes output and log files in `outputs`, `multirun` and the folders that the
+  application or the command line [permits](/docs/advanced/authorization#output-folders).
+  The built-in log file handler writes only files that end in `.log` or `.txt`.
 - Expressions of the Ax sweeper can only have names, numbers, `+ - * /`, `<=` and `>=`.
 - Under a checked policy, a `hydra.searchpath` entry from a config file or an override
   needs a grant in `allowed_search_path_entries`. An application can
@@ -99,8 +102,9 @@ by trusted Python code emits a warning in Hydra 1.4 and will become an error in
 Hydra 1.5. This applies to `instantiate()` and Python logging configured by
 Hydra. See the [execution whitelist migration guide](/docs/upgrades/1.3_to_1.4/execution_whitelist).
 
-The whitelist controls logging component selection. It does not restrict file
-destinations or sandbox an authorized component's behavior.
+The whitelist controls logging component selection. It does not sandbox an authorized
+component's behavior. The [output folders](/docs/advanced/authorization#log-files) control
+where log files can be.
 
 ### Range sweep casting
 

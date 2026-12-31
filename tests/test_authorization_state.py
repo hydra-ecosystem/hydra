@@ -68,7 +68,9 @@ def _session(policy: AuthorizationPolicy, closes_on_clear: bool = False) -> Any:
 @fixture(params=FIELDS)
 def field(request: Any, monkeypatch: MonkeyPatch) -> Any:
     """Each list, with one default permission."""
-    row = _GRANT_FIELDS[request.param]._replace(defaults=lambda: ("pkg://default",))
+    row = _GRANT_FIELDS[request.param]._replace(
+        defaults=lambda: ("pkg://default",), normalize=str
+    )
     monkeypatch.setitem(_GRANT_FIELDS, request.param, row)
     return request.param
 
@@ -195,6 +197,7 @@ def test_describe_policy(monkeypatch: MonkeyPatch) -> None:
         "execution_whitelist: off",
         "allowed_env_vars: warns only",
         "allowed_commands: warns only",
+        "allowed_output_dirs: warns only",
         "legacy_plugin_discovery: not set",
         "authorize_from_overrides: not set",
     ]
@@ -226,6 +229,7 @@ def test_info_authorization_reads_no_config_or_plugin(tmp_path: Path) -> None:
         "execution_whitelist: warns only",
         "allowed_env_vars: warns only",
         "allowed_commands: warns only",
+        "allowed_output_dirs: warns only",
         "legacy_plugin_discovery: not set",
         "authorize_from_overrides: not set",
     ]

@@ -35,6 +35,8 @@ Running Hydra applications:
 - **--config-dir,-cd**: Adds an additional config directory to the [config search path](search_path.md).   
   A relative directory is resolved from the current working directory. This is
   useful for installed apps that want to allow their users to provide additional configs.
+- **--authorize-output-dir**: Authorizes output to a folder and everything beneath it. You can repeat it.
+  See [Output folders](authorization.md#output-folders).
 - **--authorize-plugin**: Authorizes installed plugins by entry-point name or `module:attribute`.
   Repeat it or pass a comma-separated list. See [Authorization](authorization.md#plugins).
 
