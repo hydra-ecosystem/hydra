@@ -131,16 +131,15 @@ def app(cfg): ...
 ```
 
 - `@hydra.main(authorization=...)` applies to the whole invocation, including
-  multirun jobs, logging and threads that the application starts. Do not also
+  multirun jobs and logging, in the thread that runs it. Do not also
   pass the older `execution_whitelist` argument; put the whitelist in the policy
   instead.
 - Calling the decorated function with a config, `app(cfg)`, runs the task directly
-  and does not start an invocation. The policy then applies only to the calling
-  thread. [Enter the policy again](execution_whitelist/scopes.md#async-tasks-and-application-created-threads)
-  in each thread that needs it.
+  and does not start an invocation. The policy then applies to that call.
 - `initialize(authorization=...)` applies to the initialization session. A
   global `initialize()` keeps the policy until `GlobalHydra.instance().clear()`.
-- `compose(authorization=...)` applies to that call only, on top of the session
+- `compose()` runs with the policy of the initialized session, in every thread.
+  `compose(authorization=...)` applies to that call only, on top of the session
   policy and any surrounding policy.
 
 :::warning
@@ -153,6 +152,36 @@ the block ends, until `GlobalHydra.instance().clear()`. This includes unsafe
 values. Use `with initialize(...)` to limit the session.
 
 :::
+
+## Threads and jobs
+
+A policy is active only in the thread that entered it, and only until it ends. A new
+thread starts with the defaults of the installed Hydra: in Hydra 1.4 it only warns, also
+when the application uses `strict()`. Copy the policy into the thread yourself:
+
+```python
+from contextvars import copy_context
+from threading import Thread
+
+Thread(target=copy_context().run, args=(work,)).start()
+```
+
+Use one copy for each thread. `asyncio` tasks and `asyncio.to_thread()` copy it without
+your help. You can also enter a policy inside the thread:
+
+```python
+def work():
+    with AuthorizationPolicy.strict():
+        ...
+```
+
+When `@hydra.main()` or an initialization session ends, its policy ends everywhere, also
+in the copies. A `with policy:` block that a thread copied stays active in that thread.
+
+A job of a launcher always runs with exactly the policy of the run that started it, also in
+another process or on another machine. Nothing in the config of the job can add a
+permission. A thread that the job starts needs a copy, like any other thread. Code that
+starts its own processes must enter a policy in them.
 
 ## Config sources
 

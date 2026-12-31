@@ -3,18 +3,18 @@ artifact: swe-design-review-attestation
 schema_version: 4
 scope_key: ee229d0b2f20b445d3cd69cef67370cec55249ade6ef295782586d51e7283ccd
 scope: {"kind": "path", "primary_target": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "selector": "docs/plans/config-authorization-hardening/requirements.md"}
-review_content_identity_sha256: 88cf81a151604314847755dcda0bcca332c183c43c9d09cd1e47467f173935d5
-target_content_identity_sha256: 824cd668eb92cff2797775b7f9ed1e1e0cf7b5f3ea814f916651caf60e9c5ac8
+review_content_identity_sha256: 212b282319a54713663e550834935f52ff5a36851d5d44f7f04365c703dbbd4a
+target_content_identity_sha256: ff68ce17e2c4b3cc805ed2e76f5efcddba96dfbe20910cdfb1bffe499665ffc9
 baseline_content_identity_sha256: 2485d1d60fa18d243158a04e4d77910de70ed345dde746b1ecc15667a407e1f9
-target_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "sha256": "b32bd2fe6bca0c6ca065eaa7eb4776053c4b9971d262a681df33d7208f4f7558"}]
+target_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "sha256": "38701b063ccc8057e2f0fd550f0b547ad6fc545478f8c29d07aefed1f7e7ee10"}]
 baseline_documents: [{"executable": false, "path": "docs/plans/config-source-authorization/requirements.md", "repository": ".", "sha256": "e6eceeddb215963849adaaeb5f201560108559ef8d066829fbbf1a82afa985eb"}]
 design_dependency_documents: [{"executable": false, "path": "docs/plans/config-source-authorization/requirements.md", "repository": ".", "sha256": "e6eceeddb215963849adaaeb5f201560108559ef8d066829fbbf1a82afa985eb"}]
 document_repository: "."
 document_path: "docs/plans/config-authorization-hardening/requirements.md"
-document_revision_provenance: "08c37cca6d20301da830673b356acb431c9a84f3"
-document_sha256: b32bd2fe6bca0c6ca065eaa7eb4776053c4b9971d262a681df33d7208f4f7558
+document_revision_provenance: "cd07cbd8729754123d58cc8cc25f222da5898ed3"
+document_sha256: 38701b063ccc8057e2f0fd550f0b547ad6fc545478f8c29d07aefed1f7e7ee10
 verdict: clean
-attested_at: 2026-12-31T16:43:52Z
+attested_at: 2026-12-31T19:49:32Z
 ---
 <!-- swe-design-review-attestation:v4 -->
 

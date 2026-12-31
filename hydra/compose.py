@@ -1,5 +1,6 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 
+from contextlib import nullcontext
 from typing import Any
 
 from omegaconf import DictConfig, open_dict
@@ -35,7 +36,8 @@ def compose(
 
     gh = GlobalHydra.instance()
     assert gh.hydra is not None
-    with _policy_scope(authorization):
+    session = gh._session.active() if gh._session is not None else nullcontext()
+    with session, _policy_scope(authorization):
         from hydra.core.plugins import Plugins
 
         # Narrowing the initialized plugin selection works; widening it is refused.

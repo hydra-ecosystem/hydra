@@ -730,8 +730,8 @@ def test_cached_presence_does_not_grant(loads: list[str]) -> None:
             plugins.register(ExternalSweeper)
             plugins.register(ScopedSource)
             plugins.register(ExternalSweeper)
-            frame = authorization._AUTHORIZATION_FRAMES.get()[-1]
-            assert frame.registrations == (ExternalSweeper, ScopedSource)
+            registered = authorization._effective_policy().registered_plugins
+            assert registered == (ExternalSweeper, ScopedSource)
             assert ExternalSweeper in plugins.discover(Sweeper)
             assert isinstance(_instantiate(ExternalSweeper), ExternalSweeper)
             assert SourcesRegistry.instance().resolve("scoped") is ScopedSource
@@ -742,7 +742,7 @@ def test_cached_presence_does_not_grant(loads: list[str]) -> None:
         with raises(HydraException, match="Config source scheme 'scoped'"):
             SourcesRegistry.instance().resolve("scoped")
         assert SourcesRegistry.instance().resolve("file") is FileConfigSource
-    assert authorization._AUTHORIZATION_FRAMES.get() == ()
+    assert authorization._SCOPES.get() == ()
     assert plugins._baseline_grants == []
 
 
@@ -778,28 +778,6 @@ def test_session_keeps_registrations_cleared_by_replace(loads: list[str]) -> Non
         assert permitted()
     with cleared:
         assert not permitted()
-
-
-def test_nested_session_in_a_thread_does_not_reapply_outer_scopes(
-    loads: list[str], monkeypatch: MonkeyPatch
-) -> None:
-    from hydra import initialize
-    from hydra.core.global_hydra import GlobalHydra
-
-    _install(monkeypatch)
-    with AuthorizationPolicy(allowed_search_path_entries=["pkg://outer"]):
-        outer = authorization._InitializationFrame(closes_on_clear=False)
-        with outer:
-            narrow = AuthorizationPolicy(allowed_search_path_entries=replace([]))
-            thread = Thread(
-                target=lambda: Context().run(initialize, authorization=narrow)
-            )
-            thread.start()
-            thread.join()
-            policy = authorization._effective_policy()
-            assert policy.allowed_search_path_entries == ()
-            GlobalHydra.instance().clear()
-        outer.close()
 
 
 def test_session_registration_does_not_outlive_the_session(loads: list[str]) -> None:
@@ -955,7 +933,7 @@ def test_nested_session_restores_shown_legacy_warnings(
             authorization._report(field, ["x"], authorization._effective_policy())
         return bool(caught)
 
-    outer = authorization._InitializationFrame(closes_on_clear=False)
+    outer = authorization._InitializationSession(closes_on_clear=False)
     with outer:
         assert warned("allowed_plugins")
         with initialize():
@@ -1031,11 +1009,24 @@ def test_only_legacy_namespace_scan_warns(
 
 def test_registration_cannot_grant_during_config_load(loads: list[str]) -> None:
     plugins = Plugins.instance()
-    with authorization._config_load_guard():
+    with AuthorizationPolicy(allowed_plugins=[]), authorization._config_load_guard():
         with raises(HydraException, match="Cannot register a plugin while Hydra"):
             plugins.register(ExternalSweeper)
     assert ExternalSweeper not in plugins._explicit_plugins
     assert plugins._baseline_grants == []
+
+
+def test_unchecked_registration_during_config_load_grants_nothing(
+    loads: list[str], monkeypatch: MonkeyPatch
+) -> None:
+    _install(monkeypatch)
+    plugins = Plugins.instance()
+    with authorization._config_load_guard():
+        plugins.register(ExternalSweeper)
+        assert ExternalSweeper in plugins.discover(Sweeper)
+    assert plugins._baseline_grants == []
+    with AuthorizationPolicy(allowed_plugins=[]):
+        assert ExternalSweeper not in plugins.discover(Sweeper)
 
 
 def test_initialization_frame_restores_registration_grants(
@@ -1047,7 +1038,9 @@ def test_initialization_frame_restores_registration_grants(
     plugins = Plugins.instance()
     with initialize():
         plugins.register(ExternalSweeper)
-        assert plugins._baseline_grants == [ExternalSweeper]
+        registered = authorization._effective_policy().registered_plugins
+        assert registered == (ExternalSweeper,)
+    assert authorization._effective_policy().registered_plugins == ()
     assert plugins._baseline_grants == []
     assert plugins._discovery_policy is None
 

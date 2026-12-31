@@ -393,3 +393,60 @@ def test_reused_worker_restores_state_after_job(monkeypatch: Any, fail: bool) ->
     else:
         assert run() == "done"
     assert Singleton._instances is instances
+
+
+_MAIN_SCRIPT_PLUGIN = """
+import contextvars
+import threading
+import hydra
+from hydra._internal.core_plugins.basic_launcher import BasicLauncher
+from hydra.authorization import AuthorizationPolicy
+from hydra.core.plugins import Plugins
+from hydra.plugins.launcher import Launcher
+
+
+class Mine(BasicLauncher):
+    pass
+
+
+def permitted():
+    names = [c.__name__ for c in Plugins.instance().discover(Launcher)]
+    return "Mine" in names
+
+
+@hydra.main()
+def app(cfg):
+    seen = []
+    work = lambda: seen.append(permitted())
+    thread = threading.Thread(target=contextvars.copy_context().run, args=(work,))
+    thread.start()
+    thread.join()
+    with open("result.txt", "w") as f:
+        f.write(f"{permitted()} {seen[0]}")
+
+
+if __name__ == "__main__":
+    with AuthorizationPolicy(allowed_plugins=["joblib"]):
+        Plugins.instance().register(Mine)
+        app()
+"""
+
+
+@mark.parametrize("backend", ["loky", "multiprocessing"])
+def test_plugin_class_of_the_main_script(tmp_path: Path, backend: str) -> None:
+    (tmp_path / "app.py").write_text(_MAIN_SCRIPT_PLUGIN, encoding="utf-8")
+    run_python_script(
+        [
+            str(tmp_path / "app.py"),
+            "-m",
+            "+x=1,2",
+            "hydra/launcher=joblib",
+            f"hydra.launcher.backend={backend}",
+            "hydra.launcher.n_jobs=2",
+            f"hydra.sweep.dir={tmp_path / 'sweep'}",
+            "hydra.job.chdir=true",
+        ]
+    )
+    for job in ("0", "1"):
+        result = tmp_path / "sweep" / job / "result.txt"
+        assert result.read_text(encoding="utf-8") == "True True"
