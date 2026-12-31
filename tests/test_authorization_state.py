@@ -68,7 +68,7 @@ def _session(policy: AuthorizationPolicy, closes_on_clear: bool = False) -> Any:
 @fixture(params=FIELDS)
 def field(request: Any, monkeypatch: MonkeyPatch) -> Any:
     """Each list, with one default permission."""
-    row = _GRANT_FIELDS[request.param]._replace(defaults=("pkg://default",))
+    row = _GRANT_FIELDS[request.param]._replace(defaults=lambda: ("pkg://default",))
     monkeypatch.setitem(_GRANT_FIELDS, request.param, row)
     return request.param
 
@@ -106,7 +106,7 @@ def test_defaults_are_filled_in_when_they_are_used(
     with _policy(**{field: ["pkg://a"]}):
         policy = pickle.loads(pickle.dumps(_effective_policy()))  # nosec B301
         assert getattr(policy, field)[0] is _DEFAULTS
-        row = _GRANT_FIELDS[field]._replace(defaults=("pkg://later",))
+        row = _GRANT_FIELDS[field]._replace(defaults=lambda: ("pkg://later",))
         monkeypatch.setitem(_GRANT_FIELDS, field, row)
         assert policy.granted(field) == ("pkg://later", "pkg://a")
 
@@ -179,7 +179,7 @@ def test_describe_policy(monkeypatch: MonkeyPatch) -> None:
     class Registered:
         pass
 
-    row = _GRANT_FIELDS["allowed_plugins"]._replace(defaults=("official",))
+    row = _GRANT_FIELDS["allowed_plugins"]._replace(defaults=lambda: ("official",))
     monkeypatch.setitem(_GRANT_FIELDS, "allowed_plugins", row)
     typed = authorization._CommandLineGrant("typed")
     with AuthorizationPolicy(allowed_plugins=["mine"], execution_whitelist=UNSAFE):
@@ -214,7 +214,9 @@ def test_info_authorization_reads_no_config_or_plugin(tmp_path: Path) -> None:
     out, _ = run_python_script(
         [str(script), "--authorize-plugin", "not_installed", "--info", "authorization"]
     )
-    assert out.splitlines() == [
+    # Official plugins that are installed have a default permission.
+    lines = [line for line in out.splitlines() if not line.endswith(" (default)")]
+    assert lines == [
         "allowed_search_path_entries: checked",
         "  pkg://mine (Python)",
         "allowed_plugins: checked",

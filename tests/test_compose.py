@@ -1349,7 +1349,8 @@ def test_legacy_plugin_warning_before_entry_point_loading(
             raise ImportError("not importable")
 
     monkeypatch.setattr(
-        "hydra.core.plugins.entry_points", lambda **kwargs: [InstalledEntryPoint()]
+        "hydra._internal.installed_plugins.entry_points",
+        lambda **kwargs: [InstalledEntryPoint()],
     )
 
     def discover() -> None:

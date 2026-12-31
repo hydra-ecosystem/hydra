@@ -106,6 +106,7 @@ def test_get_args_rejects_unknown_option() -> None:
 
 def test_authorize_plugin_flags_merge_in_first_occurrence_order() -> None:
     from hydra._internal.authorization import _effective_policy
+    from hydra._internal.installed_plugins import official_plugins
 
     args = get_args(
         [
@@ -117,7 +118,8 @@ def test_authorize_plugin_flags_merge_in_first_occurrence_order() -> None:
         ]
     )
     with utils._invocation_policy(args):
-        assert _effective_policy().granted("allowed_plugins") == ("a", "b", "c")
+        granted = _effective_policy().granted("allowed_plugins")
+    assert granted == (*official_plugins(), "a", "b", "c")
 
 
 @mark.parametrize("value", ["a,,b", "", " , "])

@@ -135,7 +135,8 @@ def test_registration_defers_external_discovery(
     )
     installed_entries = entry_points(group="hydra.plugins")
     monkeypatch.setattr(
-        "hydra.core.plugins.entry_points", lambda **kwargs: [*installed_entries, entry]
+        "hydra._internal.installed_plugins.entry_points",
+        lambda **kwargs: [*installed_entries, entry],
     )
     monkeypatch.setattr(
         "hydra.core.plugins._warn_unenumerable_editable_namespace", lambda *args: None
@@ -193,7 +194,10 @@ def test_entry_point_plugin_discovery(
 
     with monkeypatch.context() as patch:
         patch.setattr("hydra.core.plugins.importlib.import_module", import_module)
-        patch.setattr("hydra.core.plugins.entry_points", lambda group: [EntryPoint()])
+        patch.setattr(
+            "hydra._internal.installed_plugins.entry_points",
+            lambda group: [EntryPoint()],
+        )
         Plugins.instance()._initialize()
         assert ExternalLauncher in Plugins.instance().discover(Launcher)
         stats = Plugins.instance().get_stats()
@@ -230,7 +234,7 @@ def test_bad_entry_point_does_not_stop_discovery(
     with monkeypatch.context() as patch:
         patch.setattr("hydra.core.plugins.importlib.import_module", import_module)
         patch.setattr(
-            "hydra.core.plugins.entry_points",
+            "hydra._internal.installed_plugins.entry_points",
             lambda group: [MissingEntryPoint(), ValidEntryPoint()],
         )
         with warns(UserWarning, match="entry point 'missing'"):
@@ -281,7 +285,7 @@ def test_namespace_plugin_migration_warning(
     monkeypatch.setattr("hydra.core.plugins.importlib.import_module", import_module)
     monkeypatch.setattr("hydra.core.plugins.pkgutil.walk_packages", walk_packages)
     monkeypatch.setattr(
-        "hydra.core.plugins.entry_points",
+        "hydra._internal.installed_plugins.entry_points",
         lambda **kwargs: [] if entry_kind == "absent" else [EntryPoint()],
     )
     with warnings.catch_warnings(record=True) as recorded:
@@ -365,7 +369,7 @@ def test_namespace_warning_uses_class_identity(
     monkeypatch.setattr("hydra.core.plugins.importlib.import_module", import_module)
     monkeypatch.setattr("hydra.core.plugins.pkgutil.walk_packages", walk_packages)
     monkeypatch.setattr(
-        "hydra.core.plugins.entry_points",
+        "hydra._internal.installed_plugins.entry_points",
         lambda **kwargs: [] if entry_kind == "absent" else [EntryPoint()],
     )
     with warnings.catch_warnings(record=True) as recorded:
@@ -409,7 +413,10 @@ def test_unrelated_entry_point_does_not_hide_editable_warning(
 
     with monkeypatch.context() as patch:
         patch.setattr("hydra.core.plugins.importlib.import_module", import_module)
-        patch.setattr("hydra.core.plugins.entry_points", lambda group: [EntryPoint()])
+        patch.setattr(
+            "hydra._internal.installed_plugins.entry_points",
+            lambda group: [EntryPoint()],
+        )
         with warns(UserWarning, match="editable hydra_plugins namespace install"):
             Plugins.instance()._initialize()
 
@@ -552,7 +559,9 @@ def loads(monkeypatch: MonkeyPatch, hydra_restore_singletons: Any) -> list[str]:
 
 
 def _install(monkeypatch: MonkeyPatch, *entries: EntryPoint) -> None:
-    monkeypatch.setattr("hydra.core.plugins.entry_points", lambda **kw: list(entries))
+    monkeypatch.setattr(
+        "hydra._internal.installed_plugins.entry_points", lambda **kw: list(entries)
+    )
 
 
 def _instantiate(clazz: type) -> Plugin:
@@ -575,8 +584,9 @@ def test_selectors_load_only_selected_entry_points(loads: list[str]) -> None:
 @mark.parametrize(
     "selector,match",
     [
-        ("missing", "Unknown Hydra plugin entry point 'missing'"),
-        ("dup", r"Ambiguous .*'dup' \(.*:ExternalLauncher, .*:ExternalSweeper\)"),
+        ("missing", "Unknown Hydra plugin 'missing'. Installed plugins: dup, ext"),
+        ("exT", "Unknown Hydra plugin 'exT'. Did you mean 'ext'?"),
+        ("dup", r"Ambiguous .*'dup'\. .*:ExternalLauncher, .*:ExternalSweeper\."),
         ("bad:", "Invalid plugin selector 'bad:'"),
         ("a..b:C", "Invalid plugin selector"),
     ],

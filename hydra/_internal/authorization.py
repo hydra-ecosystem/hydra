@@ -9,6 +9,10 @@ from contextvars import ContextVar
 from itertools import takewhile
 from typing import Any, NamedTuple
 
+from hydra._internal.installed_plugins import (
+    forget_installed_plugins,
+    official_plugins,
+)
 from hydra.errors import ConfigCompositionException, HydraException
 
 
@@ -117,7 +121,8 @@ class _GrantField(NamedTuple):
     normalize: Callable[[str], str]
     subject: str
     page: str
-    defaults: tuple[str, ...] = ()
+    # The entries that need no explicit permission.
+    defaults: Callable[[], tuple[str, ...]] = tuple
 
 
 def _execution_entry(entry: str) -> str:
@@ -138,6 +143,7 @@ _GRANT_FIELDS: dict[str, _GrantField] = {
         str,
         "plugins that need permission",
         f"{_DOCS}/authorization/#plugins",
+        official_plugins,
     ),
     "execution_whitelist": _GrantField(
         _execution_entry,
@@ -222,7 +228,7 @@ class _Delta(NamedTuple):
             dict.fromkeys(
                 entry
                 for item in value
-                for entry in (defaults if item is _DEFAULTS else (item,))
+                for entry in (defaults() if item is _DEFAULTS else (item,))
             )
         )
 
@@ -358,6 +364,7 @@ _WARNED: set[tuple[str, str]] = set()
 def _start_invocation() -> None:
     """Begin a new invocation: warnings may be shown again once."""
     _WARNED.clear()
+    forget_installed_plugins()
 
 
 def _show_request(request: str) -> str:
@@ -411,7 +418,7 @@ def _describe_policy(policy: _EffectivePolicy) -> str:
         entries = [
             (entry, "default" if item is _DEFAULTS else _origin(entry))
             for item in value
-            for entry in (row.defaults if item is _DEFAULTS else (item,))
+            for entry in (row.defaults() if item is _DEFAULTS else (item,))
         ]
         if field == "allowed_plugins" and state == "checked":
             entries += [
@@ -823,6 +830,7 @@ def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]
                     "_explicit_plugins": list(instance._explicit_plugins),
                     "_baseline_grants": list(instance._baseline_grants),
                     "_selection": dict(instance._selection),
+                    "_unavailable": set(instance._unavailable),
                 }
             elif isinstance(instance, SourcesRegistry):
                 state = {"types": dict(instance.types)}
