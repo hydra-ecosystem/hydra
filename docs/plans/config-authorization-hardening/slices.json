@@ -1,0 +1,329 @@
+{
+  "schema_version": 2,
+  "slices": [
+    {
+      "id": "config-authorization-hardening/1",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/1] Check config paths as text and follow links",
+        "responsibility": "Hydra core implementer: replace the comparison of resolved paths with one text rule for file and package sources.",
+        "paths": [
+          "hydra/_internal/config_source_path.py",
+          "hydra/_internal/core_plugins/file_config_source.py",
+          "hydra/_internal/core_plugins/importlib_resources_config_source.py",
+          "tests/test_config_source_path.py",
+          "tests/test_config_repository.py",
+          "website/docs/advanced/search_path.md",
+          "website/docs/upgrades/1.3_to_1.4/breaking_changes.md",
+          "news/3606.bugfix"
+        ],
+        "dependencies": [],
+        "acceptance": [
+          "AC10: links inside and outside a config folder work for load, lookup, listing and completion, also when Hydra or a package is installed as links.",
+          "AC10: absolute paths, drives, UNC paths and '..' above the root are refused before any file access, on every platform by text."
+        ]
+      },
+      "display": {
+        "summary": "Follow links in config folders; refuse absolute paths and '..'.",
+        "production": [
+          50,
+          100
+        ],
+        "tests": [
+          150,
+          250
+        ]
+      }
+    },
+    {
+      "id": "config-authorization-hardening/2",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/2] Describe all policy lists in one table",
+        "responsibility": "Hydra core implementer: one table for the lists, one combination rule, one reporting function, the two shortcuts and --info authorization.",
+        "paths": [
+          "hydra/_internal/authorization.py",
+          "hydra/authorization.py",
+          "hydra/_internal/execution_policy.py",
+          "hydra/_internal/logging_config.py",
+          "hydra/_internal/utils.py",
+          "hydra/_internal/hydra.py",
+          "tests/test_authorization_state.py",
+          "tests/test_authorization_messages.py",
+          "website/docs/advanced/authorization.md",
+          "news/3606.api_change"
+        ],
+        "dependencies": [],
+        "acceptance": [
+          "AC1: stages, lists, replace() and the unsafe value for the three existing lists.",
+          "AC3: strict() equals the 1.5 defaults; unsafe_disable_all_checks() disables every list, turns the old discovery on and warns once.",
+          "AC11: every existing message names the requests and links to its page. It has no Python line, option or opt-out.",
+          "--info authorization prints each list, its state, its entries and their origin."
+        ]
+      },
+      "display": {
+        "summary": "One table for all lists, one message format, strict() and --info authorization.",
+        "production": [
+          300,
+          450
+        ],
+        "tests": [
+          250,
+          400
+        ]
+      }
+    },
+    {
+      "id": "config-authorization-hardening/3",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/3] Keep the policy of each context",
+        "responsibility": "Hydra core implementer: open sessions in one process-wide list, the three rules of the design, and the policy transport to workers.",
+        "paths": [
+          "hydra/_internal/authorization.py",
+          "hydra/core/global_hydra.py",
+          "hydra/core/singleton.py",
+          "hydra/core/utils.py",
+          "hydra/initialize.py",
+          "hydra/_internal/execution_policy.py",
+          "hydra/_internal/core_plugins/basic_launcher.py",
+          "plugins/hydra_joblib_launcher/hydra_plugins/hydra_joblib_launcher/_core.py",
+          "plugins/hydra_submitit_launcher/hydra_plugins/hydra_submitit_launcher/submitit_launcher.py",
+          "tests/test_authorization_state.py",
+          "plugins/hydra_joblib_launcher/tests/test_joblib_launcher.py",
+          "plugins/hydra_submitit_launcher/tests/test_submitit_launcher.py",
+          "website/docs/advanced/authorization.md"
+        ],
+        "dependencies": [
+          "config-authorization-hardening/2"
+        ],
+        "acceptance": [
+          "A session or block in a thread without a policy never starts from the plain defaults while a session is open. A block after a conflict starts from strict(). A forked child keeps the policy of its parent.",
+          "A session that opens inside a 'with policy:' block keeps the policy of the block, for example hydra.main() inside strict().",
+          "The three rules: threads, tasks, copied contexts, nested sessions, a reused thread pool, and a thread that outlives its session.",
+          "GlobalHydra.clear() ends the session of an initializer and restores the state from before it. In hydra.main() and in a worker job, the session and its policy stay.",
+          "A conflict of policies is an error. No sequence in the tests changes the policy of another context.",
+          "AC1: a Basic, Joblib and Submitit job has the policy of its parent, also in threads that it starts.",
+          "A config cannot select the functions that open a session, make a grant or register a plugin."
+        ]
+      },
+      "display": {
+        "summary": "A thread keeps its policy; a conflict is an error; workers get the whole policy.",
+        "production": [
+          380,
+          580
+        ],
+        "tests": [
+          400,
+          650
+        ]
+      }
+    },
+    {
+      "id": "config-authorization-hardening/4",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/4] Let overrides request config sources",
+        "responsibility": "Hydra core implementer: typed overrides, authorize_from_overrides, entry forms, one check for all sources, and the rerun rule.",
+        "paths": [
+          "hydra/_internal/authorization.py",
+          "hydra/_internal/config_loader_impl.py",
+          "hydra/_internal/config_repository.py",
+          "hydra/_internal/config_search_path_impl.py",
+          "hydra/_internal/utils.py",
+          "hydra/_internal/hydra.py",
+          "hydra/compose.py",
+          "tests/test_source_authorization.py",
+          "tests/test_config_loader.py",
+          "tests/test_compose.py",
+          "website/docs/advanced/search_path.md",
+          "website/docs/advanced/authorization.md",
+          "news/3606.api_change"
+        ],
+        "dependencies": [
+          "config-authorization-hardening/2",
+          "config-authorization-hardening/3"
+        ],
+        "acceptance": [
+          "AC2: default, True and False on the command line and in Compose; sweeper, config and rerun text never authorizes. With False, --authorize-plugin is an error, and a --config-dir source needs a permission from Python.",
+          "AC11: one message lists all refused sources, before any source is created.",
+          "The same refusal happens in composition, listing of groups, --info and shell completion.",
+          "H10: a folder that a link in a config folder points to is not an authorized source.",
+          "H10: full URIs only; caller:// is resolved when the policy is created; the last hydra.searchpath wins in a rerun."
+        ]
+      },
+      "display": {
+        "summary": "A hydra.searchpath override asks for a source and no longer approves it.",
+        "production": [
+          280,
+          450
+        ],
+        "tests": [
+          350,
+          550
+        ]
+      }
+    },
+    {
+      "id": "config-authorization-hardening/5",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/5] Allow safe official plugins by default",
+        "responsibility": "Hydra core implementer: recognize official plugins from metadata, harden the selection, and check a class before it is created.",
+        "paths": [
+          "hydra/_internal/installed_plugins.py",
+          "hydra/core/plugins.py",
+          "hydra/_internal/authorization.py",
+          "plugins/hydra_colorlog/hydra_plugins/hydra_colorlog/__init__.py",
+          "plugins/hydra_joblib_launcher/hydra_plugins/hydra_joblib_launcher/__init__.py",
+          "plugins/hydra_nevergrad_sweeper/hydra_plugins/hydra_nevergrad_sweeper/__init__.py",
+          "tests/test_official_plugins.py",
+          "tests/test_plugin_interface.py",
+          "website/docs/advanced/plugins/intro.md",
+          "website/docs/advanced/plugins/develop.md",
+          "website/docs/advanced/authorization.md",
+          "news/3606.api_change"
+        ],
+        "dependencies": [
+          "config-authorization-hardening/2",
+          "config-authorization-hardening/3"
+        ],
+        "acceptance": [
+          "AC4: installed, old, version 1.10 against 1.9, a release candidate against the final release, no version, same name in another package, wrong type, unknown name, and an invalid entry point that is not used.",
+          "The table has rows only for Colorlog, Joblib and Nevergrad. AC5 passes for them.",
+          "A test keeps the table equal to the entry points of the repository, with the plugins of later slices listed as pending."
+        ]
+      },
+      "display": {
+        "summary": "Recognize official plugins from metadata; allow Colorlog, Joblib and Nevergrad.",
+        "production": [
+          330,
+          480
+        ],
+        "tests": [
+          350,
+          550
+        ]
+      }
+    },
+    {
+      "id": "config-authorization-hardening/6",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/6] Check environment variables and commands",
+        "responsibility": "Hydra core and plugin implementer: allowed_env_vars, allowed_commands, authorize_command, and the safeguards of Submitit, Optuna, Ax and RQ with their table rows.",
+        "paths": [
+          "hydra/_internal/authorization.py",
+          "hydra/authorization.py",
+          "hydra/core/utils.py",
+          "hydra/plugins/sweeper.py",
+          "hydra/_internal/installed_plugins.py",
+          "plugins/hydra_submitit_launcher",
+          "plugins/hydra_optuna_sweeper",
+          "plugins/hydra_ax_sweeper",
+          "plugins/hydra_rq_launcher",
+          "tests/test_env_and_command_authorization.py",
+          "website/docs/configure_hydra/job.md",
+          "website/docs/plugins",
+          "website/docs/advanced/authorization.md",
+          "news/3606.api_change"
+        ],
+        "dependencies": [
+          "config-authorization-hardening/2",
+          "config-authorization-hardening/3",
+          "config-authorization-hardening/5"
+        ],
+        "acceptance": [
+          "AC6: refused before any variable is set and before the first job starts, with every official sweeper; a variable with its current value needs no permission.",
+          "AC7: text and list forms match; different commands never match; one Submitit message lists all refused entries.",
+          "AC5: no tested config value of any official plugin runs code. Ordinary settings keep working.",
+          "RQ and local Ray refuse to launch while any list is checked, also under strict(), and work when no list is checked. One test covers both, with each list. The RQ row is added together with this test. Ray gets no row.",
+          "H5: each text setting that Submitit puts into a fixed command rejects a line break, and a leading '-' where it would be an option.",
+          "AC1 for both lists: LEGACY, list, replace(), the unsafe value, and the same result in a Basic, Joblib and Submitit worker."
+        ]
+      },
+      "display": {
+        "summary": "Check environment variables and commands; allow Submitit, Optuna, Ax and RQ.",
+        "production": [
+          280,
+          420
+        ],
+        "tests": [
+          400,
+          600
+        ]
+      }
+    },
+    {
+      "id": "config-authorization-hardening/7",
+      "parent": null,
+      "state": "planned",
+      "role": "implementation",
+      "intent": {
+        "title": "[config-authorization-hardening/7] Write only inside allowed output folders",
+        "responsibility": "Hydra core and plugin implementer: allowed_output_dirs, authorize_output_path, the command-line option, log handlers, and every writer.",
+        "paths": [
+          "hydra/_internal/authorization.py",
+          "hydra/authorization.py",
+          "hydra/core/utils.py",
+          "hydra/_internal/utils.py",
+          "hydra/_internal/logging_config.py",
+          "hydra/_internal/core_plugins/basic_launcher.py",
+          "hydra/_internal/core_plugins/basic_sweeper.py",
+          "hydra/experimental/callbacks.py",
+          "plugins/hydra_joblib_launcher",
+          "plugins/hydra_submitit_launcher",
+          "plugins/hydra_rq_launcher",
+          "plugins/hydra_optuna_sweeper",
+          "plugins/hydra_ax_sweeper",
+          "plugins/hydra_nevergrad_sweeper",
+          "tests/test_output_authorization.py",
+          "tests/test_logging_config.py",
+          "website/docs/configure_hydra/workdir.md",
+          "website/docs/configure_hydra/logging.md",
+          "website/docs/upgrades/1.3_to_1.4/breaking_changes.md",
+          "website/docs/advanced/authorization.md",
+          "news/3606.api_change"
+        ],
+        "dependencies": [
+          "config-authorization-hardening/2",
+          "config-authorization-hardening/3",
+          "config-authorization-hardening/4",
+          "config-authorization-hardening/6"
+        ],
+        "acceptance": [
+          "AC8: each writer in the design, with '..', links, a linked outputs folder, a typed folder that is a link, the mode of the sweep folder, each SQLite URL form, workers, chdir, and drive and UNC paths on Windows.",
+          "AC1 for the new list: LEGACY, list, replace(), the unsafe value, and the same result in a Basic, Joblib and Submitit worker.",
+          "H8 on the command line: a repeated --authorize-output-dir; a typed hydra.run.dir and hydra.sweep.dir; no permission from text with an interpolation; both refused with authorize_from_overrides=False.",
+          "AC9: the class and the () form, a file name set by a property, a log file with another ending, and a formatter of another type: each is refused. A built-in handler with another ending creates no file. A handler without a formatter works.",
+          "H9: a handler that the application put on execution_whitelist, as a class, a subclass and a factory, is refused outside the allowed folders. With a 'filename' setting this happens before a file is opened. A handler that builds its path in its own code is closed after it opened the file. Inside the folders it can use another ending. Its formatter must still be a logging.Formatter.",
+          "AC12: the upgrade guide links to every topic page. The documentation build checks the links, and a test checks that every link in a message has a page and a heading.",
+          "AC14 and the integrated check: the basic tutorial applications and the official plugins, without RQ, run under strict() without any added permission."
+        ]
+      },
+      "display": {
+        "summary": "Write only inside allowed folders; limit log files and formatters.",
+        "production": [
+          350,
+          500
+        ],
+        "tests": [
+          550,
+          850
+        ]
+      }
+    }
+  ]
+}
