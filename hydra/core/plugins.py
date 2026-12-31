@@ -16,16 +16,17 @@ from typing import Any, Callable
 from omegaconf import DictConfig
 
 from hydra._internal.authorization import (
-    _GUIDE,
+    _GRANT_FIELDS,
     LEGACY,
-    UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
     _AuthorizationBootstrap,
     _bootstrap_required,
     _effective_policy,
     _grant_in_active_frame,
+    _is_unlisted,
+    _permission_message,
     _registration_scopes,
     _reject_in_config_load,
-    _warn_legacy,
+    _report,
 )
 from hydra._internal.execution_policy import _trusted_internal_target
 from hydra._internal.sources_registry import SourcesRegistry
@@ -104,12 +105,16 @@ class Plugins(metaclass=Singleton):
         elif (_loads_all(policy) and not _loads_all(discovered)) or (
             _scan_enabled(policy) and not _scan_enabled(discovered)
         ):
-            missing = f"plugins={policy.plugins!r}"
+            missing = f"allowed_plugins={policy.allowed_plugins!r}"
         else:
             unselected = (
                 []
                 if _loads_all(policy)
-                else [s for s in policy.plugins if s not in self._selection]
+                else [
+                    s
+                    for s in policy.granted("allowed_plugins")
+                    if s not in self._selection
+                ]
             )
             if not unselected:
                 return policy
@@ -124,7 +129,9 @@ class Plugins(metaclass=Singleton):
         return (
             _loads_all(policy)
             or any(clazz is c for c in self._core_plugins)
-            or any(clazz is self._selection[s] for s in policy.plugins)
+            or any(
+                clazz is self._selection[s] for s in policy.granted("allowed_plugins")
+            )
             or any(clazz is c for c in policy.registered_plugins)
         )
 
@@ -133,23 +140,21 @@ class Plugins(metaclass=Singleton):
         if any(clazz is c for c in self._core_plugins):
             return
         if not self._permitted(clazz, self._current_policy()):
-            raise HydraException(
-                f"{use} requires plugin '{clazz.__module__}.{clazz.__qualname__}', "
-                "which the active plugin authorization does not select. "
-                f"To use it, {_PLUGIN_REMEDY}"
-            )
+            plugin = f"{clazz.__module__}:{clazz.__qualname__}"
+            message = _permission_message("allowed_plugins", [plugin], refused=True)
+            raise HydraException(f"{use}:\n{message}")
 
     def _unauthorized_entry_points(self) -> list[str]:
         """Names of installed entry points the active policy skips, for diagnostics."""
         policy = _effective_policy(tuple(self._baseline_grants))
         if _loads_all(policy):
             return []
+        granted = policy.granted("allowed_plugins")
         return sorted(
             {
                 ep.name
                 for ep in entry_points(group="hydra.plugins")
-                if ep.name not in policy.plugins
-                and _entry_identity(ep) not in policy.plugins
+                if ep.name not in granted and _entry_identity(ep) not in granted
             }
         )
 
@@ -157,15 +162,17 @@ class Plugins(metaclass=Singleton):
         policy = _effective_policy(tuple(self._baseline_grants))
         load_all = _loads_all(policy)
         installed = entry_points(group="hydra.plugins")
-        if policy.plugins is LEGACY and (
-            installed or (_scan_enabled(policy) and _has_plugin_namespace())
-        ):
-            _warn_legacy("plugins", "Loading every installed Hydra plugin")
+        if policy.allowed_plugins is LEGACY:
+            requests = [ep.name for ep in installed]
+            if not requests and _scan_enabled(policy) and _has_plugin_namespace():
+                requests = ["hydra_plugins"]
+            if requests:
+                _report("allowed_plugins", sorted(requests), policy)
         # Resolve every selector from metadata before importing any candidate.
         selected = (
             [(ep.name, ep) for ep in installed]
             if load_all
-            else _resolve_selectors(policy.plugins, installed)
+            else _resolve_selectors(policy.granted("allowed_plugins"), installed)
         )
         top_level: list[Any] = []
         core_plugins = importlib.import_module("hydra._internal.core_plugins")
@@ -295,8 +302,9 @@ class Plugins(metaclass=Singleton):
             return _AuthorizationBootstrap(policy._replace(registered_plugins=()), None)
         selection = None
         if plugins is not None and not _loads_all(policy):
-            if all(s in plugins._selection for s in policy.plugins):
-                selection = tuple((s, plugins._selection[s]) for s in policy.plugins)
+            granted = policy.granted("allowed_plugins")
+            if all(s in plugins._selection for s in granted):
+                selection = tuple((s, plugins._selection[s]) for s in granted)
         return _AuthorizationBootstrap(policy, selection)
 
     def _adopt(self, bootstrap: Any) -> None:
@@ -528,11 +536,6 @@ class Plugins(metaclass=Singleton):
             )
 
 
-_PLUGIN_REMEDY = (
-    "authorize its entry-point name or module:attribute from trusted code with "
-    "AuthorizationPolicy(plugins=[...]) or on the command line with "
-    f"--authorize-plugin. See {_GUIDE}"
-)
 _LAUNCHER_GUIDE = (
     "https://hydra.cc/docs/advanced/plugins/develop/#launcher-worker-authorization"
 )
@@ -548,10 +551,7 @@ def _has_plugin_namespace() -> bool:
 
 def _loads_all(policy: Any) -> bool:
     """LEGACY and the unsafe value load every installed entry point."""
-    return (
-        policy.plugins is LEGACY
-        or policy.plugins is UNSAFE_DISABLE_AUTHORIZATION_CHECKS
-    )
+    return _is_unlisted(policy.allowed_plugins)
 
 
 def _scan_enabled(policy: Any) -> bool:
@@ -559,10 +559,10 @@ def _scan_enabled(policy: Any) -> bool:
     setting = policy.legacy_plugin_discovery
     if setting is True and not _loads_all(policy):
         raise HydraException(
-            "legacy_plugin_discovery=True requires plugins=LEGACY or "
+            "legacy_plugin_discovery=True requires allowed_plugins=LEGACY or "
             "UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
         )
-    return policy.plugins is LEGACY if setting is None else setting
+    return policy.allowed_plugins is LEGACY if setting is None else setting
 
 
 def _defining_selector(clazz: type) -> str | None:
@@ -608,7 +608,8 @@ def _resolve_selectors(selectors: Any, installed: Any) -> list[tuple[str, EntryP
             found = f" ({', '.join(sorted(candidates))})" if candidates else ""
             raise HydraException(
                 f"{problem} Hydra plugin entry point '{selector}'{found}. Select an "
-                f"installed entry-point name or module:attribute. See {_GUIDE}"
+                "installed entry-point name or module:attribute. "
+                f"See {_GRANT_FIELDS['allowed_plugins'].page}"
             )
         resolved.append((selector, *candidates.values()))
     return resolved

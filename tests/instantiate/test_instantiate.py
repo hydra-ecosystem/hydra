@@ -101,6 +101,9 @@ execution_policy_module_alias = execution_policy
 execution_policy_namespace_update_alias = execution_policy.__dict__.update
 user_string_format_alias = collections.UserString.format
 
+# A target that needs permission, or that nobody can permit from a config.
+REFUSED = "need permission|cannot be authorized"
+
 
 def _make_metadata_closure_victim() -> Callable[[], str]:
     marker = "original"
@@ -3285,7 +3288,7 @@ def test_blacklisted_target_fails(target: str) -> None:
     cfg = OmegaConf.create({"foo": {"_target_": target}})
     with raises(
         InstantiationException,
-        match=rf"Target '{re.escape(target)}'.*blacklisted",
+        match=rf"need permission:\n  '{re.escape(target)}|{re.escape(target)}' cannot",
     ) as exc_info:
         _instantiate2.instantiate(cfg)
     err = exc_info.value
@@ -3296,7 +3299,7 @@ def test_blacklisted_target_fails(target: str) -> None:
 
 def test_asyncio_requires_execution_whitelist() -> None:
     cfg = {"_target_": "asyncio.Queue"}
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
     assert isinstance(
         _instantiate2.instantiate(cfg, _execution_whitelist_="asyncio.Queue"),
@@ -3323,7 +3326,7 @@ def test_asyncio_requires_execution_whitelist() -> None:
 def test_importlib_loader_execution_targets_are_blacklisted(target: str) -> None:
     with (
         warnings.catch_warnings(),
-        raises(InstantiationException, match="blacklisted"),
+        raises(InstantiationException, match=REFUSED),
     ):
         warnings.simplefilter("ignore")
         _instantiate2.instantiate({"_target_": target})
@@ -3356,7 +3359,7 @@ def test_importlib_source_loader_is_blocked_before_execution(
 
     with (
         warnings.catch_warnings(),
-        raises(InstantiationException, match="blacklisted"),
+        raises(InstantiationException, match=REFUSED),
     ):
         warnings.simplefilter("ignore")
         _instantiate2.instantiate(cfg)
@@ -3366,7 +3369,7 @@ def test_importlib_source_loader_is_blocked_before_execution(
 
 def test_execution_whitelist_warns_in_legacy_mode() -> None:
     cfg = {"_target_": "tests.instantiate.AClass", "a": 10, "b": 20, "c": 30}
-    with warns(UserWarning, match=r"This\s+warning will become an error in Hydra 1\.5"):
+    with warns(UserWarning, match=r"Hydra 1\.5 refuses this\. See https://hydra\.cc"):
         assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
 
 
@@ -3413,7 +3416,7 @@ def test_execution_whitelist_warning_points_to_user_callsite() -> None:
             "c": 30,
         }
     }
-    with warns(UserWarning, match="_execution_whitelist_") as records:
+    with warns(UserWarning, match="targets that need permission") as records:
         assert call_legacy_instantiate(cfg) == {"nested": AClass(a=10, b=20, c=30)}
 
     assert os.path.samefile(records[0].filename, __file__)
@@ -3422,7 +3425,7 @@ def test_execution_whitelist_warning_points_to_user_callsite() -> None:
 
 def test_execution_whitelist_applies_to_callable_targets() -> None:
     cfg = {"_target_": AClass, "a": 10, "b": 20, "c": 30}
-    with warns(UserWarning, match="_execution_whitelist_"):
+    with warns(UserWarning, match="targets that need permission"):
         assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
 
     assert _instantiate2.instantiate(
@@ -3433,15 +3436,12 @@ def test_execution_whitelist_applies_to_callable_targets() -> None:
         {"_target_": module_function, "x": 10},
         flags={"allow_objects": True},
     )
-    with warns(UserWarning, match="_execution_whitelist_"):
+    with warns(UserWarning, match="targets that need permission"):
         assert _instantiate2.instantiate(cfg) == 10
 
     with raises(
         InstantiationException,
-        match=(
-            "Target 'tests.instantiate.module_function' is not in the "
-            "Hydra execution whitelist"
-        ),
+        match="permission:\n  'tests.instantiate.module_function'",
     ):
         _instantiate2.instantiate(cfg, _execution_whitelist_=[])
 
@@ -3458,7 +3458,7 @@ def test_execution_whitelist_applies_to_callable_targets() -> None:
     )
     with raises(
         InstantiationException,
-        match="Target 'builtins.eval' is blacklisted",
+        match="needs? permission:\n  'builtins.eval'",
     ):
         _instantiate2.instantiate(cfg)
 
@@ -3574,7 +3574,7 @@ def test_execution_whitelist_context_stacks_additively() -> None:
 
         with raises(
             InstantiationException,
-            match="Target 'tests.instantiate.module_function' is not in the Hydra execution whitelist",
+            match="needs? permission:\n  'tests.instantiate.module_function'",
         ):
             _instantiate2.instantiate(function_cfg)
 
@@ -3586,7 +3586,7 @@ def test_execution_whitelist_context_reset_replaces_outer_context() -> None:
         with execution_whitelist([], reset=True):
             with raises(
                 InstantiationException,
-                match="Target 'tests.instantiate.AClass' is not in the Hydra execution whitelist",
+                match="needs? permission:\n  'tests.instantiate.AClass'",
             ):
                 _instantiate2.instantiate(cfg)
 
@@ -3595,13 +3595,13 @@ def test_execution_whitelist_context_reset_replaces_outer_context() -> None:
 
 _AUTHORIZATION_FIELDS = (
     "allowed_search_path_entries",
-    "plugins",
+    "allowed_plugins",
     "execution_whitelist",
 )
 
 
 def _active(field: str) -> Any:
-    return getattr(authorization._effective_policy(), field)
+    return authorization._effective_policy().granted(field)
 
 
 def _policy(**fields: Any) -> AuthorizationPolicy:
@@ -3668,8 +3668,12 @@ def test_authorization_shared_unsafe_value_is_execution_constant() -> None:
 @mark.parametrize(
     "kwargs, match",
     [
-        param({"plugins": "a.b"}, "expected a sequence of strings", id="bare-string"),
-        param({"plugins": [""]}, "nonempty string", id="empty-entry"),
+        param(
+            {"allowed_plugins": "a.b"},
+            "expected a sequence of strings",
+            id="bare-string",
+        ),
+        param({"allowed_plugins": [""]}, "nonempty string", id="empty-entry"),
         param({"allowed_search_path_entries": [1]}, "nonempty string", id="non-str"),
         param({"legacy_plugin_discovery": "yes"}, "None or a bool", id="discovery"),
     ],
@@ -3702,9 +3706,9 @@ def test_authorization_execution_field_is_the_execution_whitelist() -> None:
         assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
         with execution_whitelist([], reset=True):
             assert _active("execution_whitelist") == ()
-            with raises(InstantiationException, match="not in the Hydra execution"):
+            with raises(InstantiationException, match=REFUSED):
                 _instantiate2.instantiate(cfg)
-        with AuthorizationPolicy(plugins=authorization.replace([])):
+        with AuthorizationPolicy(allowed_plugins=authorization.replace([])):
             assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
     with execution_whitelist(None, reset=True):
         assert _active("execution_whitelist") is authorization.LEGACY
@@ -3715,10 +3719,10 @@ def test_authorization_release_1_5_defaults_to_checked_empty_grants(
 ) -> None:
     monkeypatch.setattr(authorization, "_release_rejects_legacy", lambda: True)
     unsafe = authorization.UNSAFE_DISABLE_AUTHORIZATION_CHECKS
-    assert authorization._effective_policy()[:3] == ((), (), ())
+    assert [_active(field) for field in _AUTHORIZATION_FIELDS] == [(), (), ()]
     assert execution_policy._get_active_execution_whitelist() == ()
-    with raises(HydraException, match="LEGACY is not supported for plugins"):
-        AuthorizationPolicy(plugins=authorization.LEGACY)
+    with raises(HydraException, match="LEGACY is not supported for allowed_plugins"):
+        AuthorizationPolicy(allowed_plugins=authorization.LEGACY)
     with raises(HydraException, match="LEGACY is not supported"):
         execution_whitelist(None, reset=True)
     with AuthorizationPolicy(allowed_search_path_entries=unsafe):
@@ -3726,17 +3730,17 @@ def test_authorization_release_1_5_defaults_to_checked_empty_grants(
 
 
 def test_authorization_policy_contexts_nest_reuse_and_do_not_leak() -> None:
-    policy = AuthorizationPolicy(plugins=["a.b"])
+    policy = AuthorizationPolicy(allowed_plugins=["a.b"])
     with policy:
         with policy:
-            assert _active("plugins") == ("a.b",)
-        assert _active("plugins") == ("a.b",)
+            assert _active("allowed_plugins") == ("a.b",)
+        assert _active("allowed_plugins") == ("a.b",)
         copied = contextvars.copy_context()
-    assert _active("plugins") is authorization.LEGACY
-    assert copied.run(lambda: _active("plugins")) == ("a.b",)
-    copied.run(lambda: AuthorizationPolicy(plugins=["c.d"]).__enter__())
-    assert copied.run(lambda: _active("plugins")) == ("a.b", "c.d")
-    assert _active("plugins") is authorization.LEGACY
+    assert _active("allowed_plugins") is authorization.LEGACY
+    assert copied.run(lambda: _active("allowed_plugins")) == ("a.b",)
+    copied.run(lambda: AuthorizationPolicy(allowed_plugins=["c.d"]).__enter__())
+    assert copied.run(lambda: _active("allowed_plugins")) == ("a.b", "c.d")
+    assert _active("allowed_plugins") is authorization.LEGACY
 
 
 def test_authorization_config_load_guard_rejects_grant_making_entry() -> None:
@@ -3744,15 +3748,15 @@ def test_authorization_config_load_guard_rejects_grant_making_entry() -> None:
     with AuthorizationPolicy(execution_whitelist=["tests.instantiate.*"]):
         with authorization._config_load_guard():
             for policy in (
-                AuthorizationPolicy(plugins=["a.b"]),
+                AuthorizationPolicy(allowed_plugins=["a.b"]),
                 execution_whitelist("tests.instantiate.*"),
             ):
                 with raises(HydraException, match="while Hydra is loading"):
                     policy.__enter__()
             assert _active("execution_whitelist") == ("tests.instantiate.*",)
             assert _instantiate2.instantiate(cfg) == AClass(a=10, b=20, c=30)
-        with AuthorizationPolicy(plugins=["a.b"]):
-            assert _active("plugins") == ("a.b",)
+        with AuthorizationPolicy(allowed_plugins=["a.b"]):
+            assert _active("allowed_plugins") == ("a.b",)
 
 
 @mark.parametrize(
@@ -3787,13 +3791,13 @@ def test_authorization_replace_values_copy_and_pickle() -> None:
 def test_authorization_shared_unsafe_value_names_shared_constant() -> None:
     unsafe = authorization.UNSAFE_DISABLE_AUTHORIZATION_CHECKS
     assert repr(unsafe) == "UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
-    assert repr(AuthorizationPolicy(plugins=unsafe)) == (
-        "AuthorizationPolicy(plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS)"
+    assert repr(AuthorizationPolicy(allowed_plugins=unsafe)) == (
+        "AuthorizationPolicy(allowed_plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS)"
     )
 
 
 def test_authorization_frames_are_immutable_values() -> None:
-    with AuthorizationPolicy(plugins=["a.b"]):
+    with AuthorizationPolicy(allowed_plugins=["a.b"]):
         (frame,) = authorization._AUTHORIZATION_FRAMES.get()
         with raises(AttributeError):
             frame.delta = authorization._Delta()  # type: ignore[misc]
@@ -3802,12 +3806,12 @@ def test_authorization_frames_are_immutable_values() -> None:
 
 
 def test_authorization_contexts_restore_after_exceptions() -> None:
-    with AuthorizationPolicy(plugins=["a.b"]):
+    with AuthorizationPolicy(allowed_plugins=["a.b"]):
         with raises(RuntimeError, match="inner"):
-            with AuthorizationPolicy(plugins=authorization.replace([])):
+            with AuthorizationPolicy(allowed_plugins=authorization.replace([])):
                 with execution_whitelist([], reset=True):
                     raise RuntimeError("inner")
-        assert _active("plugins") == ("a.b",)
+        assert _active("allowed_plugins") == ("a.b",)
         assert _active("execution_whitelist") is authorization.LEGACY
     assert authorization._AUTHORIZATION_FRAMES.get() == ()
 
@@ -3817,7 +3821,7 @@ def test_authorization_state_is_protected_implementation_state() -> None:
     assert authorization._AUTHORIZATION_FRAMES in policy.protected_objects
     assert authorization._CONFIG_LOAD_GUARD in policy.protected_objects
     for value in (
-        AuthorizationPolicy(plugins=["a.b"]),
+        AuthorizationPolicy(allowed_plugins=["a.b"]),
         authorization.replace(["a.b"]),
         authorization._effective_policy(),
         execution_whitelist("tests.instantiate.*"),
@@ -3867,7 +3871,7 @@ def test_execution_whitelist_policy_reset_replaces_context_for_instantiate() -> 
     with execution_whitelist("tests.instantiate.*"):
         with raises(
             InstantiationException,
-            match="Target 'tests.instantiate.AClass' is not in the Hydra execution whitelist",
+            match="needs? permission:\n  'tests.instantiate.AClass'",
         ):
             _instantiate2.instantiate(
                 cfg, _execution_whitelist_=execution_whitelist([], reset=True)
@@ -3888,7 +3892,7 @@ def test_execution_whitelist_blocks_unlisted_targets(
     cfg = {"_target_": "tests.instantiate.AClass", "a": 10}
     with raises(
         InstantiationException,
-        match="Target 'tests.instantiate.AClass' is not in the Hydra execution whitelist",
+        match="needs? permission:\n  'tests.instantiate.AClass'",
     ):
         instantiate_func(cfg, _execution_whitelist_=execution_whitelist)
 
@@ -3954,7 +3958,7 @@ def test_execution_whitelist_can_explicitly_allow_blacklisted_targets(
 )
 def test_execution_targets_follow_authorization_policy(target: str) -> None:
     assert execution_policy._is_blacklisted_target(target)
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         execution_policy._authorize_target_name(target, target, "", None)
     if execution_policy._is_non_whitelistable_target(target):
         with raises(InstantiationException, match="cannot be authorized"):
@@ -3982,7 +3986,7 @@ def test_execution_targets_follow_authorization_policy(target: str) -> None:
 )
 def test_execution_families_follow_authorization_policy(target: str) -> None:
     assert execution_policy._is_blacklisted_target(target)
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         execution_policy._authorize_target_name(target, target, "", None)
     if execution_policy._is_non_whitelistable_target(target):
         with raises(InstantiationException, match="cannot be authorized"):
@@ -4002,7 +4006,7 @@ def test_explicit_eval_authorization_accepts_expression_argument() -> None:
 
 
 def test_getcwd_is_not_blacklisted() -> None:
-    with warns(UserWarning, match="with no\n_execution_whitelist_"):
+    with warns(UserWarning, match="targets that need permission"):
         assert _instantiate2.instantiate({"_target_": "os.getcwd"}) == os.getcwd()
 
     assert (
@@ -4016,7 +4020,7 @@ def test_getcwd_is_not_blacklisted() -> None:
 @mark.parametrize("name", ["putenv", "unsetenv"])
 def test_process_environment_functions_require_authorization(name: str) -> None:
     for target in (f"os.{name}", f"{getattr(os, name).__module__}.{name}"):
-        with raises(InstantiationException, match="blacklisted"):
+        with raises(InstantiationException, match=REFUSED):
             _resolve_target(target, "", None)
         assert callable(_resolve_target(target, "", (target,)))
 
@@ -4034,7 +4038,7 @@ def test_process_environment_functions_require_authorization(name: str) -> None:
         ("update", [{"NEW": "value"}]),
     ],
 )
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_os_environ_mutation_is_blocked_in_legacy_mode(
     monkeypatch: MonkeyPatch, method_name: str, args: list[Any]
 ) -> None:
@@ -4058,7 +4062,7 @@ def test_os_environ_mutation_is_blocked_in_legacy_mode(
     assert data == {b"EXISTING": b"value"}
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_os_environ_call_wrapper_mutation_is_blocked_in_legacy_mode(
     monkeypatch: MonkeyPatch,
 ) -> None:
@@ -4082,7 +4086,7 @@ def test_os_environ_call_wrapper_mutation_is_blocked_in_legacy_mode(
 
 
 @mark.parametrize("as_partial", [False, True])
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_os_environ_keyword_receiver_mutation_is_blocked_in_legacy_mode(
     monkeypatch: MonkeyPatch, as_partial: bool
 ) -> None:
@@ -4332,7 +4336,7 @@ def test_current_operation_uses_captured_policy() -> None:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            with raises(InstantiationException, match="blacklisted"):
+            with raises(InstantiationException, match=REFUSED):
                 _instantiate2.instantiate(config)
     finally:
         execution_policy.LEGACY_EXECUTION_TARGETS = original
@@ -4669,7 +4673,7 @@ def test_execution_whitelist_cannot_mutate_function_dict() -> None:
 def test_lazy_callback_targets_require_authorization(target: str) -> None:
     assert target in execution_policy.CALLBACK_DISPATCH_TARGETS
     assert callable(_resolve_target(target, "", (target,)))
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _resolve_target(target, "", None)
 
 
@@ -4691,7 +4695,7 @@ def test_two_argument_iter_callback_is_blocked_in_legacy_mode() -> None:
 
     cfg = {"_target_": "builtins.iter", "_args_": [callback, 2]}
     with (
-        warns(UserWarning, match="_execution_whitelist_"),
+        warns(UserWarning, match="targets that need permission"),
         raises(InstantiationException, match="two-argument callback form"),
     ):
         _instantiate2.instantiate(config_with_objects(cfg))
@@ -4727,7 +4731,7 @@ def test_partial_call_target_reauthorizes_effective_callable() -> None:
     }
     with raises(
         InstantiationException,
-        match="callback.*not in the Hydra execution whitelist",
+        match="permission:\n  .*callback",
     ):
         _instantiate2.instantiate(
             config_with_objects(cfg), _execution_whitelist_="functools.partial.__call__"
@@ -4746,7 +4750,7 @@ def test_call_wrapper_reauthorizes_effective_callable() -> None:
     target = "builtins.pow.__call__"
     cfg = {"_target_": target, "_args_": [2, 3]}
 
-    with raises(InstantiationException, match="builtins.pow.*not in"):
+    with raises(InstantiationException, match="permission:\n  'builtins.pow"):
         _instantiate2.instantiate(cfg, _execution_whitelist_=target)
 
     assert _instantiate2.instantiate(
@@ -5022,7 +5026,7 @@ def test_generic_descriptor_partial_is_non_whitelistable() -> None:
     ],
 )
 def test_operator_dispatch_targets_are_blacklisted(target: str) -> None:
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate({"_target_": target})
 
 
@@ -5113,7 +5117,7 @@ def test_execution_whitelist_rejects_methodcaller_constructor_callable() -> None
 def test_methodcaller_constructor_alias_is_blacklisted() -> None:
     with raises(
         InstantiationException,
-        match=r"Target 'operator\.methodcaller'.*resolved from.*blacklisted",
+        match=r"Target 'operator\.methodcaller'.*resolved from.*cannot be authorized",
     ):
         _instantiate2.instantiate({"_target_": "operator.methodcaller.__new__"})
 
@@ -5159,7 +5163,7 @@ def test_execution_whitelist_rejects_attrgetter_constructor_callable() -> None:
 def test_attrgetter_constructor_alias_is_blacklisted() -> None:
     with raises(
         InstantiationException,
-        match=r"Target 'operator\.attrgetter'.*resolved from.*blacklisted",
+        match=r"Target 'operator\.attrgetter'.*resolved from.*cannot be authorized",
     ):
         _instantiate2.instantiate({"_target_": "operator.attrgetter.__new__"})
 
@@ -5184,7 +5188,7 @@ def test_execution_whitelist_cannot_authorize_itemgetter_constructor(
 def test_itemgetter_constructor_alias_is_blacklisted() -> None:
     with raises(
         InstantiationException,
-        match=r"Target 'operator\.itemgetter'.*resolved from.*blacklisted",
+        match=r"Target 'operator\.itemgetter'.*resolved from.*cannot be authorized",
     ):
         _instantiate2.instantiate({"_target_": "operator.itemgetter.__new__"})
 
@@ -5248,7 +5252,7 @@ def test_operator_dispatch_descriptors_are_blacklisted(
 ) -> None:
     with raises(
         InstantiationException,
-        match=rf"Target '{canonical_target}'.*resolved from.*blacklisted",
+        match=rf"Target '{canonical_target}'.*resolved from.*cannot be authorized",
     ):
         _instantiate2.instantiate({"_target_": target})
 
@@ -5259,7 +5263,7 @@ def test_legacy_operator_error_does_not_recommend_execution_whitelist() -> None:
 
     message = str(exc_info.value)
     assert "_execution_whitelist_" not in message
-    assert "UNSAFE_DISABLE_EXECUTION_CHECKS" in message
+    assert "UNSAFE_DISABLE" not in message
     assert "Set '_target_' to the intended callable instead" in message
 
 
@@ -5450,7 +5454,7 @@ def test_getattr_allows_non_callable_result_in_legacy_mode() -> None:
         ],
     }
 
-    with warns(UserWarning, match="_execution_whitelist_"):
+    with warns(UserWarning, match="targets that need permission"):
         assert _instantiate2.instantiate(cfg) == 10
 
 
@@ -5464,10 +5468,10 @@ def test_getattr_callable_result_applies_legacy_blacklist() -> None:
     }
 
     with (
-        warns(UserWarning, match="_execution_whitelist_"),
+        warns(UserWarning, match="targets that need permission"),
         raises(
             InstantiationException,
-            match=r"Target 'timeit\.Timer\.timeit'.*blacklisted",
+            match=r"permission:\n  'timeit\.Timer\.timeit",
         ),
     ):
         _instantiate2.instantiate(cfg)
@@ -5480,10 +5484,10 @@ def test_getattr_unwraps_partial_callable_result() -> None:
     }
 
     with (
-        warns(UserWarning, match="_execution_whitelist_"),
+        warns(UserWarning, match="targets that need permission"),
         raises(
             InstantiationException,
-            match=r"Target 'builtins\.eval'.*blacklisted",
+            match=r"permission:\n  'builtins\.eval",
         ),
     ):
         _instantiate2.instantiate(config_with_objects(cfg))
@@ -5596,7 +5600,7 @@ def test_execution_whitelist_checks_functools_partial_effective_callable() -> No
         warns(UserWarning, match=r"Using '_target_: functools\.partial'"),
         raises(
             InstantiationException,
-            match=r"Target 'builtins\.pow'.*not in the Hydra execution whitelist",
+            match=r"permission:\n  'builtins\.pow",
         ),
     ):
         _instantiate2.instantiate(
@@ -5680,7 +5684,7 @@ def test_direct_functools_partial_applies_legacy_blacklist_to_callable() -> None
         warns(UserWarning),
         raises(
             InstantiationException,
-            match=r"Target 'builtins\.eval'.*blacklisted",
+            match=r"permission:\n  'builtins\.eval",
         ),
     ):
         _instantiate2.instantiate(config_with_objects(cfg))
@@ -5734,7 +5738,7 @@ def test_callable_result_from_any_target_requires_authorization() -> None:
 
     with raises(
         InstantiationException,
-        match=r"Target 'builtins\.eval'.*not in the Hydra execution whitelist",
+        match=r"permission:\n  'builtins\.eval",
     ):
         _instantiate2.instantiate(
             config_with_objects(cfg), _execution_whitelist_="builtins.dict.get"
@@ -5801,7 +5805,7 @@ def test_callable_result_producer_whitelist_does_not_authorize_result() -> None:
 
     with raises(
         InstantiationException,
-        match=r"Target 'os\.remove'.*not in the Hydra execution whitelist",
+        match=r"permission:\n  'os\.remove",
     ):
         _instantiate2.instantiate(
             config_with_objects(cfg), _execution_whitelist_="builtins.dict.get"
@@ -5825,7 +5829,7 @@ def test_native_partial_authorizes_callable_result_when_invoked() -> None:
     assert deferred("pow") is pow
     with raises(
         InstantiationException,
-        match=r"Target 'builtins\.eval'.*not in the Hydra execution whitelist",
+        match=r"permission:\n  'builtins\.eval",
     ):
         deferred("eval")
 
@@ -5892,7 +5896,7 @@ def test_direct_functools_partial_authorizes_result_when_invoked() -> None:
     assert factory("pow") is pow
     with raises(
         InstantiationException,
-        match=r"Target 'builtins\.eval'.*not in the Hydra execution whitelist",
+        match=r"permission:\n  'builtins\.eval",
     ):
         factory("eval")
 
@@ -5919,7 +5923,7 @@ def test_native_partial_mediates_partial_result_when_invoked() -> None:
     assert inner("pow") is pow
     with raises(
         InstantiationException,
-        match=r"Target 'builtins\.eval'.*not in the Hydra execution whitelist",
+        match=r"permission:\n  'builtins\.eval",
     ):
         inner("eval")
 
@@ -5951,7 +5955,7 @@ def test_partial_discovery_target_reauthorizes_runtime_override() -> None:
     assert deferred() is pow
     with raises(
         InstantiationException,
-        match=r"Target 'builtins\.eval'.*not in the Hydra execution whitelist",
+        match=r"permission:\n  'builtins\.eval",
     ):
         deferred(path="builtins.eval")
 
@@ -5967,7 +5971,7 @@ def test_type_introspection_is_allowed() -> None:
 
 
 @mark.parametrize("target", ["builtins.type", "abc.ABCMeta"])
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_dynamic_type_construction_is_not_allowed_in_legacy_mode(target: str) -> None:
     cfg = {
         "_target_": target,
@@ -5991,7 +5995,7 @@ def test_partial_type_reauthorizes_runtime_arguments() -> None:
     assert deferred("Selector", (), {"__module__": __name__}).__name__ == "Selector"
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_resolved_partial_target_cannot_bypass_dynamic_type_guard_in_legacy_mode() -> (
     None
 ):
@@ -6014,7 +6018,7 @@ def test_resolved_partial_target_cannot_bypass_dynamic_type_guard_in_legacy_mode
     assert initialized_subclasses == []
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_resolved_partial_target_cannot_bypass_mock_parameter_guard_in_legacy_mode() -> (
     None
 ):
@@ -6033,7 +6037,7 @@ def test_resolved_partial_target_cannot_bypass_mock_parameter_guard_in_legacy_mo
     not hasattr(functools, "Placeholder"),
     reason="functools.Placeholder requires Python 3.14",
 )
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_resolved_partial_target_substitutes_placeholder_before_guard_in_legacy_mode() -> (
     None
 ):
@@ -6072,7 +6076,7 @@ def test_resolved_partial_target_preserves_unfilled_placeholder_error() -> None:
         )
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_metaclass_constructor_method_is_not_allowed_in_legacy_mode() -> None:
     with raises(
         InstantiationException,
@@ -6112,7 +6116,7 @@ def test_non_callable_mock_allows_one_positional_spec() -> None:
         {"wraps": {}},
     ],
 )
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_non_callable_mock_cannot_configure_callable_children_in_legacy_mode(
     unsafe_kwargs: dict[str, Any],
 ) -> None:
@@ -6125,7 +6129,7 @@ def test_non_callable_mock_cannot_configure_callable_children_in_legacy_mode(
         _instantiate2.instantiate(config_with_objects(cfg), _execution_whitelist_=None)
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_non_callable_mock_rejects_positional_wraps_in_legacy_mode() -> None:
     target = "unittest.mock.NonCallableMock"
     cfg = {"_target_": target, "_args_": [None, {}]}
@@ -6160,7 +6164,7 @@ def test_context_decorator_cannot_hide_deferred_callable_selection() -> None:
     }
     with raises(
         InstantiationException,
-        match="not in the Hydra execution whitelist",
+        match="need permission",
     ):
         _instantiate2.instantiate(
             config_with_objects(cfg), _execution_whitelist_=target
@@ -6223,7 +6227,7 @@ def test_discovery_targets_require_selected_path_authorization(
 
     with raises(
         InstantiationException,
-        match=rf"Target '{re.escape(path)}' is not in the Hydra execution whitelist",
+        match=rf"permission:\n  '{re.escape(path)}",
     ):
         _instantiate2.instantiate(cfg, _execution_whitelist_=target)
 
@@ -6302,10 +6306,10 @@ def test_discovery_target_applies_legacy_blacklist_to_selected_path() -> None:
     cfg = {"_target_": "hydra.utils.get_method", "path": "builtins.eval"}
 
     with (
-        warns(UserWarning, match="_execution_whitelist_"),
+        warns(UserWarning, match="targets that need permission"),
         raises(
             InstantiationException,
-            match="Target 'builtins.eval' is blacklisted",
+            match="needs? permission:\n  'builtins.eval'",
         ),
     ):
         _instantiate2.instantiate(cfg)
@@ -6327,7 +6331,7 @@ def test_partial_discovery_target_rechecks_runtime_path(target: str) -> None:
     )
 
     assert deferred() is int
-    with raises(InstantiationException, match="not in the Hydra execution whitelist"):
+    with raises(InstantiationException, match="need permission"):
         deferred(path="builtins.eval")
 
 
@@ -6338,12 +6342,12 @@ def test_partial_discovery_target_applies_legacy_blacklist() -> None:
         "path": "logging.os.system",
     }
 
-    with warns(UserWarning, match="_execution_whitelist_"):
+    with warns(UserWarning, match="targets that need permission"):
         deferred = _instantiate2.instantiate(cfg)
 
     with raises(
         InstantiationException,
-        match=r"Target 'os\.system'.*blacklisted",
+        match=r"permission:\n  'os\.system",
     ):
         deferred()
 
@@ -7046,13 +7050,13 @@ def test_dict_as_none(instantiate_func: Any) -> None:
 def test_blacklist_blocks_module_attribute_aliases(alias: str) -> None:
     # The alias is not literally in the blacklist, but resolves to a blacklisted
     # callable. Authorization must be on the resolved identity, not the string.
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _resolve_target(alias, "")
 
 
 @mark.parametrize("target", [os.system.__call__, eval.__call__])
 def test_blacklist_blocks_callable_object_aliases(target: Callable[..., Any]) -> None:
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _resolve_target(target, "")
 
 
@@ -7067,7 +7071,7 @@ def test_blacklist_blocks_callable_object_aliases(target: Callable[..., Any]) ->
 def test_inspect_targets_are_permanently_blocked(
     target: Any,
 ) -> None:
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _resolve_target(target, "")
 
     whitelist = target if isinstance(target, str) else "inspect.getmembers"
@@ -7086,7 +7090,7 @@ def test_inspect_targets_are_permanently_blocked(
     ],
 )
 def test_gc_targets_are_permanently_blocked(target: Any) -> None:
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _resolve_target(target, "")
 
     whitelist = target if isinstance(target, str) else "gc.get_referents"
@@ -7137,7 +7141,7 @@ def test_gc_object_registries_cannot_be_discovered(path: str) -> None:
 def test_runtime_state_discovery_targets_are_permanently_blocked(
     target: Any,
 ) -> None:
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _resolve_target(target, "")
 
     whitelist = target if isinstance(target, str) else "sys._getframe"
@@ -7185,7 +7189,7 @@ def test_whitelist_blocks_module_attribute_aliases(monkeypatch: MonkeyPatch) -> 
     cfg = OmegaConf.create({"_target_": f"{__name__}.stdlib_alias"})
     with raises(
         InstantiationException,
-        match="not in the Hydra execution whitelist",
+        match="need permission",
     ):
         _instantiate2.instantiate(cfg, _execution_whitelist_=f"{__name__}.*")
 
@@ -7215,8 +7219,8 @@ def test_whitelist_allows_os_callable_objects(target: Callable[..., Any]) -> Non
 @mark.parametrize(
     ("target", "message"),
     [
-        ("posix.system", "not in the Hydra execution whitelist"),
-        ("ntpath.join", "not in the Hydra execution whitelist"),
+        ("posix.system", "need permission"),
+        ("ntpath.join", "need permission"),
     ],
 )
 def test_whitelist_does_not_alias_literal_target_strings(
@@ -7246,7 +7250,7 @@ def test_whitelist_wildcard_still_blocks_alias_after_exact_reexport_rule(
     cfg = OmegaConf.create({"_target_": f"{__name__}.stdlib_alias"})
     with raises(
         InstantiationException,
-        match="not in the Hydra execution whitelist",
+        match="need permission",
     ):
         _instantiate2.instantiate(cfg, _execution_whitelist_=f"{__name__}.*")
 
@@ -7276,7 +7280,7 @@ def test_deserialization_sinks_are_blacklisted(target: str) -> None:
     # boundary, and users who genuinely need to deserialize wrap it in their own
     # callable.
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7289,7 +7293,7 @@ def test_pickle_base64_chain_is_blacklisted() -> None:
             "_args_": [{"_target_": "base64.b64decode", "_args_": ["gA=="]}],
         }
     )
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7339,7 +7343,7 @@ def test_exec_wrapper_targets_are_blacklisted(target: str) -> None:
     # no legitimate instantiate() use, so they are blocked directly (this is what
     # closed the reporter's timeit.timeit vector). The whitelist stays the boundary.
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7402,7 +7406,7 @@ def test_exec_wrapper_targets_are_blacklisted(target: str) -> None:
     ],
 )
 def test_exec_wrapper_chains_are_blacklisted(cfg: Any) -> None:
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7420,7 +7424,7 @@ def test_exec_wrapper_chains_are_blacklisted(cfg: Any) -> None:
 )
 def test_blacklist_covers_alternate_sink_spellings(target: str) -> None:
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7442,7 +7446,7 @@ def test_logging_config_family_is_blacklisted(target: str) -> None:
     # enumerating configurator methods. Permanent control is the whitelist
     # (GHSA-c3wx); this is the stopgap for 1.3 and the 1.4 legacy path.
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7462,7 +7466,7 @@ def test_doctest_family_is_blacklisted(target: str) -> None:
     # doctest executes example code from docstrings/files; the whole family is
     # covered by one prefix (no legitimate instantiate() use).
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7481,7 +7485,7 @@ def test_shelve_and_trace_families_are_blacklisted(target: str) -> None:
     # shelve shelf classes unpickle on access; trace delegates to CoverageResults
     # which unpickles. Whole families covered by prefixes rather than one entry.
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7492,7 +7496,7 @@ def test_shelve_and_trace_families_are_blacklisted(target: str) -> None:
 def test_pydoc_family_is_blacklisted(target: str) -> None:
     # pydoc imports/executes modules and files; covered by a prefix.
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
@@ -7516,7 +7520,7 @@ def test_pydoc_family_is_blacklisted(target: str) -> None:
     ],
 )
 def test_blacklist_prefix_exceptions_are_allowed(cfg: dict[str, Any]) -> None:
-    with warns(UserWarning, match="with no\n_execution_whitelist_"):
+    with warns(UserWarning, match="targets that need permission"):
         result = _instantiate2.instantiate(cfg)
     assert result is not None
 
@@ -7564,11 +7568,11 @@ def test_exact_blacklist_takes_precedence_over_prefix_exception(
 def test_debugger_families_are_blacklisted(target: str) -> None:
     # pdb/bdb evaluate/execute user strings; whole families covered by prefix.
     cfg = OmegaConf.create({"foo": {"_target_": target}})
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match=REFUSED):
         _instantiate2.instantiate(cfg)
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_discovery_cannot_return_bound_process_environment_mutator_in_legacy_mode() -> (
     None
 ):
@@ -7595,14 +7599,14 @@ def test_environment_mutation_requires_explicit_target_authorization(
     monkeypatch.setattr(os, "putenv", lambda _key, _value: None)
     target = f"{__name__}.environment_probe.update"
     cfg = {"_target_": target, "NEW": "value"}
-    with raises(InstantiationException, match="not in the Hydra execution whitelist"):
+    with raises(InstantiationException, match="need permission"):
         _instantiate2.instantiate(cfg, _execution_whitelist_=[])
     assert data == {}
     _instantiate2.instantiate(cfg, _execution_whitelist_=target)
     assert data == {b"NEW": b"value"}
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_partial_type_reauthorizes_runtime_arguments_in_legacy_mode() -> None:
     deferred = _instantiate2.instantiate(
         {"_target_": "builtins.type", "_partial_": True},
@@ -7617,7 +7621,7 @@ def test_partial_type_reauthorizes_runtime_arguments_in_legacy_mode() -> None:
         deferred("Selector", (), {"__call__": dict.get})
 
 
-@mark.filterwarnings("ignore:hydra.utils.instantiate:UserWarning")
+@mark.filterwarnings("ignore:Hydra authorization:UserWarning")
 def test_partial_non_callable_mock_reauthorizes_runtime_configuration_in_legacy_mode() -> (
     None
 ):
@@ -7673,7 +7677,7 @@ def test_non_callable_mock_configuration_can_be_authorized(
 
 
 def _activate_policy() -> int:
-    with AuthorizationPolicy(plugins=["x"]):
+    with AuthorizationPolicy(allowed_plugins=["x"]):
         return 1
 
 

@@ -27,6 +27,7 @@ from hydra._internal.execution_policy import (
     _reject_protected_reference,
     _reject_protected_result,
     _resolve_execution_whitelist,
+    _target_permission_message,
     _validated_execution_policy,
 )
 from hydra.errors import InstantiationException
@@ -52,7 +53,7 @@ def _resolve_logging_execution_whitelist(
     return _combine_execution_whitelists(resolved, _BUILTIN_LOGGING_TARGETS)
 
 
-def _warn_legacy_logging_execution_whitelist() -> None:
+def _warn_legacy_logging_execution_whitelist(target: str) -> None:
     stacklevel = 1
     frame = inspect.currentframe()
     hydra_package = Path(__file__).resolve().parents[1]
@@ -66,17 +67,7 @@ def _warn_legacy_logging_execution_whitelist() -> None:
         stacklevel += 1
         frame = frame.f_back
     deprecation_warning(
-        dedent(
-            """\
-            Hydra configured Python logging without an execution whitelist. This
-            preserves legacy behavior but is deprecated because logging
-            configuration can select and execute arbitrary Python callables.
-            This warning will become an error in Hydra 1.5. Pass execution_whitelist=
-            to @hydra.main(), use hydra.utils.execution_whitelist(), or pass
-            UNSAFE_DISABLE_EXECUTION_CHECKS to explicitly keep legacy behavior.
-            See https://hydra.cc/docs/advanced/execution_whitelist/"""
-        ),
-        stacklevel=stacklevel,
+        _target_permission_message(target, refused=False), stacklevel=stacklevel
     )
 
 
@@ -129,7 +120,7 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
             and target_name not in _BUILTIN_LOGGING_TARGETS
             and resolved_from not in _BUILTIN_LOGGING_TARGETS
         ):
-            _warn_legacy_logging_execution_whitelist()
+            _warn_legacy_logging_execution_whitelist(target_name)
         return target_name
 
     def _invoke_authorized_callable(
@@ -177,7 +168,7 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
             and self._execution_whitelist is None
             and s not in _BUILTIN_LOGGING_TARGETS
         ):
-            _warn_legacy_logging_execution_whitelist()
+            _warn_legacy_logging_execution_whitelist(s)
         self._resolved_targets[s] = result
         self._resolved_target_sources[id(result)] = s
         return result

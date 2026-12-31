@@ -365,7 +365,7 @@ def test_reused_worker_restores_state_after_job(monkeypatch: Any, fail: bool) ->
     from hydra.types import HydraContext
 
     Singleton._instances.pop(Plugins, None)
-    with AuthorizationPolicy(plugins=[], legacy_plugin_discovery=False):
+    with AuthorizationPolicy(allowed_plugins=[], legacy_plugin_discovery=False):
         Plugins.instance().discover()
         state = copy.deepcopy(Singleton.get_state())
         context = HydraContext(config_loader=cast(Any, None), callbacks=cast(Any, None))

@@ -20,7 +20,7 @@ Authorization has three independent categories:
 | Category | Controls | Policy field |
 | --- | --- | --- |
 | Config sources | Directories and packages that config can add to the search path | `allowed_search_path_entries` |
-| Plugins | Installed plugins Hydra may import and use | `plugins` |
+| Plugins | Installed plugins Hydra may import and use | `allowed_plugins` |
 | Execution | Python targets that `instantiate()` and logging configuration may call | `execution_whitelist` |
 
 Permitting one category does not permit another. A config-source grant does not
@@ -39,7 +39,7 @@ from hydra.authorization import (
 
 policy = AuthorizationPolicy(
     allowed_search_path_entries=["pkg://my_app.extra_conf", "/opt/shared/conf"],
-    plugins=["joblib"],
+    allowed_plugins=["joblib"],
     execution_whitelist=["my_app.models.*"],
 )
 ```
@@ -61,15 +61,59 @@ Each field accepts:
   only. Use it only for trusted configs.
 
 `legacy_plugin_discovery` controls the deprecated scan of the `hydra_plugins`
-namespace. `None` scans only when `plugins` is `LEGACY`. `False` never scans.
-`True` requires `plugins` to be `LEGACY` or the unsafe value.
+namespace. `None` scans only when `allowed_plugins` is
+`LEGACY`. `False` never scans.
+`True` requires `allowed_plugins` to be `LEGACY` or the unsafe value.
 
 A policy is a context manager. Policies nest; leaving a policy restores the
 previous one.
 
 ```python
-with AuthorizationPolicy(plugins=["joblib"]):
+with AuthorizationPolicy(allowed_plugins=["joblib"]):
     ...
+```
+
+### All categories at once
+
+- `AuthorizationPolicy.strict()` turns on every check of the installed release.
+  A request without permission is an error. In Hydra 1.4 this equals the defaults
+  of Hydra 1.5. It keeps the default permissions, and you can add your own around
+  or inside it. To allow nothing, pass `replace([])` for each category. Like any
+  list, it does not turn on a category that a surrounding policy disabled with the
+  unsafe value.
+- `AuthorizationPolicy.unsafe_disable_all_checks()` turns off every check, and also
+  loads plugins that have no entry point. A config can then run code. Hydra warns
+  about this once per run.
+
+```python
+with AuthorizationPolicy.strict():
+    main()
+```
+
+### See the active policy
+
+`--info authorization` prints each category, whether Hydra checks it, and where
+each permission comes from. It reads no config and loads no plugin:
+
+```text
+$ python my_app.py --authorize-plugin joblib --info authorization
+allowed_search_path_entries: warns only
+allowed_plugins: checked
+  joblib (command line)
+execution_whitelist: warns only
+legacy_plugin_discovery: not set
+```
+
+## Messages
+
+When a config asks for something that has no permission, the message lists what it
+asked for and links to the section about that category. Read there what the
+permission means before you give it. If the application is not yours, ask its author.
+
+```text
+Hydra authorization: config sources that need permission:
+  'pkg://shared_configs'
+This is not allowed. See https://hydra.cc/docs/advanced/authorization/#config-sources
 ```
 
 ## Where to pass a policy
@@ -169,7 +213,7 @@ registration wins, whatever the source order.
 Select plugins by installed entry-point name or by `module:attribute`:
 
 ```python
-AuthorizationPolicy(plugins=["joblib", "my_pkg.plugins:MyLauncher"])
+AuthorizationPolicy(allowed_plugins=["joblib", "my_pkg.plugins:MyLauncher"])
 ```
 
 On the command line, `--authorize-plugin` adds selections. Repeat it or pass a
@@ -182,8 +226,8 @@ python my_app.py --authorize-plugin joblib --authorize-plugin a,b -m ...
 Under a checked plugin policy, Hydra imports only the selected plugins, and only
 after it checks them. In Hydra 1.4 the default is `LEGACY`, which loads every
 installed plugin. Restricting only config sources or execution does not restrict
-plugins; also pass `plugins=[]` or the plugins you need. If a surrounding policy
-may be unsafe, pass `plugins=replace([...])`.
+plugins; also pass `allowed_plugins=[]` or the plugins you need. If a surrounding policy
+may be unsafe, pass `allowed_plugins=replace([...])`.
 Plugins registered with `Plugins.instance().register()` from trusted code are
 permitted within the active policy, until the session or `@hydra.main()`
 invocation that registered them ends. A `compose()` call can use or narrow the
@@ -203,10 +247,10 @@ support it. See
 
 In Hydra 1.4 every category defaults to `LEGACY`, which keeps the old
 behavior. When `LEGACY` allows a config source or a plugin that a checked policy
-would refuse, Hydra emits one `AuthorizationLegacyWarning` (a `FutureWarning`)
-per category in each invocation and worker. The execution category keeps its
-existing [execution whitelist](execution_whitelist.md) warnings. Add explicit
-grants to opt into checks now.
+would refuse, Hydra emits an `AuthorizationLegacyWarning` (a `FutureWarning`),
+once for each request in an invocation or worker. The execution category warns at
+each call. A list turns on the checks of its category now, and `strict()` those of
+all categories.
 
 In Hydra 1.5 every category defaults to an empty list, and `LEGACY` is rejected.
 The unsafe value remains available in every category.

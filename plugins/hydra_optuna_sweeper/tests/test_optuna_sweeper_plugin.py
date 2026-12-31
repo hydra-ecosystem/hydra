@@ -569,9 +569,7 @@ def test_custom_search_space_is_resolved_through_instantiate() -> None:
         "create_optuna_distribution_from_override"
     )
     with execution_whitelist([]):
-        with raises(
-            InstantiationException, match="not in the Hydra execution whitelist"
-        ):
+        with raises(InstantiationException, match="need permission"):
             create_sweeper(callback)
 
     with execution_whitelist(callback):

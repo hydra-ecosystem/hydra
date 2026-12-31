@@ -562,7 +562,7 @@ def _instantiate(clazz: type) -> Plugin:
 
 def test_selectors_load_only_selected_entry_points(loads: list[str]) -> None:
     alias = f"{HERE}:AliasedSweeper"
-    with AuthorizationPolicy(plugins=["ext", alias]):
+    with AuthorizationPolicy(allowed_plugins=["ext", alias]):
         plugins = Plugins.instance()
         assert ExternalLauncher in plugins.discover(Launcher)
         assert plugins.discover(Sweeper)[-1] is ExternalSweeper
@@ -590,7 +590,7 @@ def test_bad_selector_fails_before_import(
         _entry("dup", "ExternalLauncher"),
         _entry("dup", "ExternalSweeper"),
     )
-    with AuthorizationPolicy(plugins=["ext", selector]):
+    with AuthorizationPolicy(allowed_plugins=["ext", selector]):
         with raises(HydraException, match=match):
             Plugins.instance().discover()
     assert loads == []
@@ -604,7 +604,7 @@ def test_repeated_metadata_for_one_identity_is_one_selection(
         _entry("ext", "ExternalLauncher"),
         _entry("ext", "ExternalLauncher"),
     )
-    with AuthorizationPolicy(plugins=["ext"]):
+    with AuthorizationPolicy(allowed_plugins=["ext"]):
         assert ExternalLauncher in Plugins.instance().discover(Launcher)
     assert loads == [f"{HERE}:ExternalLauncher"]
 
@@ -621,7 +621,7 @@ def test_selected_load_failure_is_an_error(
 ) -> None:
     plugins = Plugins.instance()
     registered = dict(plugins.class_name_to_class)
-    with AuthorizationPolicy(plugins=[selector]):
+    with AuthorizationPolicy(allowed_plugins=[selector]):
         with raises(HydraException, match=match):
             plugins.discover()
     assert plugins.class_name_to_class == registered
@@ -634,10 +634,10 @@ def test_ambiguous_legacy_name_cannot_narrow(
         monkeypatch, _entry("dup", "ExternalLauncher"), _entry("dup", "ExternalSweeper")
     )
     Plugins.instance().discover()
-    with AuthorizationPolicy(plugins=["dup"]):
+    with AuthorizationPolicy(allowed_plugins=["dup"]):
         with raises(HydraException, match="outside the initialized plugin selection"):
             Plugins.instance().discover()
-    with AuthorizationPolicy(plugins=[f"{HERE}:ExternalSweeper"]):
+    with AuthorizationPolicy(allowed_plugins=[f"{HERE}:ExternalSweeper"]):
         assert ExternalSweeper in Plugins.instance().discover(Sweeper)
 
 
@@ -647,7 +647,7 @@ def test_unsafe_loads_installed_entry_points_with_validation(
     _install(
         monkeypatch, _entry("ext", "ExternalLauncher"), _entry("bad", "NOT_A_PLUGIN")
     )
-    with AuthorizationPolicy(plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS):
+    with AuthorizationPolicy(allowed_plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS):
         with warns(UserWarning, match="'bad' is not a concrete plugin class"):
             assert ExternalLauncher in Plugins.instance().discover(Launcher)
     assert loads == [f"{HERE}:ExternalLauncher", f"{HERE}:NOT_A_PLUGIN"]
@@ -672,13 +672,13 @@ def test_namespace_scan_follows_policy(
     scans: bool,
 ) -> None:
     _install(monkeypatch, _entry("ext", "ExternalLauncher"))
-    with AuthorizationPolicy(plugins=plugins, legacy_plugin_discovery=setting):
+    with AuthorizationPolicy(allowed_plugins=plugins, legacy_plugin_discovery=setting):
         assert ExternalLauncher in Plugins.instance().discover(Launcher)
     assert ("scan hydra_plugins" in loads) is scans
 
 
 def test_explicit_scan_requires_unchecked_plugins(loads: list[str]) -> None:
-    with AuthorizationPolicy(plugins=["ext"], legacy_plugin_discovery=True):
+    with AuthorizationPolicy(allowed_plugins=["ext"], legacy_plugin_discovery=True):
         with raises(HydraException, match="legacy_plugin_discovery=True requires"):
             Plugins.instance().discover()
     assert loads == []
@@ -691,7 +691,9 @@ def test_selected_entry_point_may_live_under_hydra_plugins(
     setattr(module, "Selected", ExternalLauncher)
     monkeypatch.setitem(sys.modules, module.__name__, module)
     _install(monkeypatch, _entry("selected", "Selected", module=module.__name__))
-    with AuthorizationPolicy(plugins=["selected"], legacy_plugin_discovery=False):
+    with AuthorizationPolicy(
+        allowed_plugins=["selected"], legacy_plugin_discovery=False
+    ):
         assert ExternalLauncher in Plugins.instance().discover(Launcher)
     assert loads == ["hydra_plugins.selected_only:Selected"]
 
@@ -707,23 +709,23 @@ def test_release_default_selects_no_external_plugins(
 
 
 def test_widening_initialized_selection_fails_before_import(loads: list[str]) -> None:
-    with AuthorizationPolicy(plugins=["ext"]):
+    with AuthorizationPolicy(allowed_plugins=["ext"]):
         Plugins.instance().discover()
         for policy in (
-            AuthorizationPolicy(plugins=["never"]),
-            AuthorizationPolicy(plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS),
+            AuthorizationPolicy(allowed_plugins=["never"]),
+            AuthorizationPolicy(allowed_plugins=UNSAFE_DISABLE_AUTHORIZATION_CHECKS),
             AuthorizationPolicy(legacy_plugin_discovery=False),
         ):
             with policy, raises(HydraException, match="outside the initialized"):
                 Plugins.instance().discover()
-        with AuthorizationPolicy(plugins=replace([])):
+        with AuthorizationPolicy(allowed_plugins=replace([])):
             assert ExternalLauncher not in Plugins.instance().discover(Launcher)
     assert loads == [f"{HERE}:ExternalLauncher"]
 
 
 def test_cached_presence_does_not_grant(loads: list[str]) -> None:
     plugins = Plugins.instance()
-    with AuthorizationPolicy(plugins=replace([])):
+    with AuthorizationPolicy(allowed_plugins=replace([])):
         with AuthorizationPolicy():
             plugins.register(ExternalSweeper)
             plugins.register(ScopedSource)
@@ -735,7 +737,7 @@ def test_cached_presence_does_not_grant(loads: list[str]) -> None:
             assert SourcesRegistry.instance().resolve("scoped") is ScopedSource
         assert ExternalSweeper in plugins.class_name_to_class.values()
         assert ExternalSweeper not in plugins.discover(Sweeper)
-        with raises(HydraException, match="does not select"):
+        with raises(HydraException, match="need permission"):
             _instantiate(ExternalSweeper)
         with raises(HydraException, match="Config source scheme 'scoped'"):
             SourcesRegistry.instance().resolve("scoped")
@@ -747,9 +749,9 @@ def test_cached_presence_does_not_grant(loads: list[str]) -> None:
 def test_baseline_registration_yields_to_replace(loads: list[str]) -> None:
     plugins = Plugins.instance()
     plugins.register(ExternalSweeper)
-    with AuthorizationPolicy(plugins=[]):
+    with AuthorizationPolicy(allowed_plugins=[]):
         assert ExternalSweeper in plugins.discover(Sweeper)
-        with AuthorizationPolicy(plugins=replace([])):
+        with AuthorizationPolicy(allowed_plugins=replace([])):
             assert ExternalSweeper not in plugins.discover(Sweeper)
 
 
@@ -757,7 +759,7 @@ def test_session_keeps_registrations_cleared_by_replace(loads: list[str]) -> Non
     from hydra import initialize
 
     plugins = Plugins.instance()
-    cleared = AuthorizationPolicy(plugins=replace([]))
+    cleared = AuthorizationPolicy(allowed_plugins=replace([]))
 
     def permitted() -> bool:
         return ExternalSweeper in plugins.discover(Sweeper)
@@ -804,7 +806,7 @@ def test_session_registration_does_not_outlive_the_session(loads: list[str]) -> 
     from hydra import initialize
 
     plugins = Plugins.instance()
-    with AuthorizationPolicy(plugins=[]):
+    with AuthorizationPolicy(allowed_plugins=[]):
         with initialize():
             plugins.register(ExternalSweeper)
             assert ExternalSweeper in plugins.discover(Sweeper)
@@ -838,9 +840,9 @@ def test_every_session_gets_classes_registered_by_plugin_import(
         return {c.__name__ for c in Plugins.instance().discover(Launcher)}
 
     for _ in range(2):
-        with initialize(authorization=AuthorizationPolicy(plugins=["reg"])):
+        with initialize(authorization=AuthorizationPolicy(allowed_plugins=["reg"])):
             assert {"Selected", "Registered"} <= names()
-        with initialize(authorization=AuthorizationPolicy(plugins=[])):
+        with initialize(authorization=AuthorizationPolicy(allowed_plugins=[])):
             assert not {"Selected", "Registered"} & names()
 
 
@@ -863,20 +865,20 @@ def test_classes_registered_by_legacy_discovery_are_not_granted(
         with initialize():
             assert {"Selected", "Registered"} <= names()
     assert {"Selected", "Registered"} <= names()
-    checked = AuthorizationPolicy(plugins=[])
+    checked = AuthorizationPolicy(allowed_plugins=[])
     with checked:
         assert not {"Selected", "Registered"} & names()
     with initialize(authorization=checked):
         assert not {"Selected", "Registered"} & names()
-    with initialize(authorization=AuthorizationPolicy(plugins=["reg"])):
+    with initialize(authorization=AuthorizationPolicy(allowed_plugins=["reg"])):
         assert {"Selected", "Registered"} <= names()
 
 
 @mark.parametrize(
     "scope",
     [
-        "AuthorizationPolicy(plugins=[])",
-        "AuthorizationPolicy(plugins=LEGACY)",
+        "AuthorizationPolicy(allowed_plugins=[])",
+        "AuthorizationPolicy(allowed_plugins=LEGACY)",
         "initialize()",
     ],
 )
@@ -898,7 +900,7 @@ def test_import_registration_in_a_nested_scope_ends_with_it(
     monkeypatch.syspath_prepend(str(tmp_path))
     _install(monkeypatch, _entry("reg", "Selected", module=module))
     for _ in range(2):
-        with initialize(authorization=AuthorizationPolicy(plugins=["reg"])):
+        with initialize(authorization=AuthorizationPolicy(allowed_plugins=["reg"])):
             names = {c.__name__ for c in Plugins.instance().discover(Launcher)}
             assert "Selected" in names and "Registered" not in names
 
@@ -930,7 +932,7 @@ def test_failed_plugin_import_registers_nothing_later(
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     _install(monkeypatch, _entry("reg", "Selected", module="retried_plugin"))
-    policy = AuthorizationPolicy(plugins=["reg"])
+    policy = AuthorizationPolicy(allowed_plugins=["reg"])
     with raises(HydraException, match="Error loading Hydra plugin"):
         initialize(authorization=policy)
     source.write_text(_REGISTERING_PLUGIN, encoding="utf-8")
@@ -950,15 +952,15 @@ def test_nested_session_restores_shown_legacy_warnings(
     def warned(field: str) -> bool:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            authorization._warn_legacy(field, "Loading")
+            authorization._report(field, ["x"], authorization._effective_policy())
         return bool(caught)
 
     outer = authorization._InitializationFrame(closes_on_clear=False)
     with outer:
-        assert warned("plugins")
+        assert warned("allowed_plugins")
         with initialize():
             assert warned("allowed_search_path_entries")
-        assert not warned("plugins")
+        assert not warned("allowed_plugins")
         assert warned("allowed_search_path_entries")
     outer.close()
 
@@ -970,17 +972,18 @@ def test_selected_entry_point_with_extras_is_not_reported_as_skipped(
         monkeypatch,
         EntryPoint("ext", f"{HERE}:ExternalLauncher [feature]", "hydra.plugins"),
     )
-    with AuthorizationPolicy(plugins=[f"{HERE}:ExternalLauncher"]):
+    with AuthorizationPolicy(allowed_plugins=[f"{HERE}:ExternalLauncher"]):
         assert Plugins.instance()._unauthorized_entry_points() == []
 
 
 def test_legacy_warning_raised_as_error_is_raised_again() -> None:
     authorization._start_invocation()
+    policy = authorization._effective_policy()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         for _ in range(2):
             with raises(authorization.AuthorizationLegacyWarning):
-                authorization._warn_legacy("plugins", "Loading")
+                authorization._report("allowed_plugins", ["x"], policy)
 
 
 def test_missing_config_names_unauthorized_plugins(
@@ -990,12 +993,12 @@ def test_missing_config_names_unauthorized_plugins(
     from hydra.errors import MissingConfigException
 
     _install(monkeypatch, _entry("ext", "ExternalLauncher"))
-    with initialize(authorization=AuthorizationPolicy(plugins=[])):
+    with initialize(authorization=AuthorizationPolicy(allowed_plugins=[])):
         with raises(MissingConfigException) as exc_info:
             compose(overrides=["hydra/launcher=external"])
     message = str(exc_info.value)
-    assert "Installed plugins skipped as unauthorized: ext" in message
-    assert "--authorize-plugin" in message
+    assert "Installed plugins that are not allowed: ext" in message
+    assert "/authorization/#plugins" in message
     assert loads == []
 
 
@@ -1020,7 +1023,7 @@ def test_only_legacy_namespace_scan_warns(
     with warnings.catch_warnings():
         warnings.simplefilter("always")
         monkeypatch.setattr(warnings, "showwarning", showwarning)
-        with AuthorizationPolicy(plugins=plugins, legacy_plugin_discovery=True):
+        with AuthorizationPolicy(allowed_plugins=plugins, legacy_plugin_discovery=True):
             Plugins.instance().discover()
     assert "scan hydra_plugins" in loads
     assert scanned_when_warned == ([False] if warned else [])
@@ -1056,13 +1059,13 @@ def test_new_initialization_session_discovers_under_its_policy(
 
     _install(monkeypatch, _entry("ext", "ExternalLauncher"))
     plugins = Plugins.instance()
-    with AuthorizationPolicy(plugins=replace([])):
+    with AuthorizationPolicy(allowed_plugins=replace([])):
         assert ExternalLauncher not in plugins.discover(Launcher)
     discovered = plugins._discovery_policy
-    with AuthorizationPolicy(plugins=replace([])), initialize():
+    with AuthorizationPolicy(allowed_plugins=replace([])), initialize():
         # The same session policy reuses the existing discovery.
         assert plugins._discovery_policy is discovered
-    with AuthorizationPolicy(plugins=["ext"], legacy_plugin_discovery=False):
+    with AuthorizationPolicy(allowed_plugins=["ext"], legacy_plugin_discovery=False):
         with initialize():
             assert ExternalLauncher in plugins.discover(Launcher)
     assert plugins._discovery_policy is discovered
@@ -1073,12 +1076,12 @@ def test_execution_only_context_does_not_scope_registration(
     loads: list[str],
 ) -> None:
     plugins = Plugins.instance()
-    with AuthorizationPolicy(plugins=replace([])):
+    with AuthorizationPolicy(allowed_plugins=replace([])):
         with execution_whitelist("tests.instantiate.AClass"):
             plugins.register(ExternalSweeper)
             assert ExternalSweeper in plugins.discover(Sweeper)
         assert ExternalSweeper in plugins.discover(Sweeper)
-    with AuthorizationPolicy(plugins=replace([])):
+    with AuthorizationPolicy(allowed_plugins=replace([])):
         assert ExternalSweeper not in plugins.discover(Sweeper)
     assert plugins._baseline_grants == []
 
@@ -1112,11 +1115,13 @@ def test_legacy_session_narrows_by_metadata_identity(
     with warnings.catch_warnings(record=True):
         warnings.simplefilter("always")
         Plugins.instance().discover()
-    with AuthorizationPolicy(plugins=["dup"]):
+    with AuthorizationPolicy(allowed_plugins=["dup"]):
         with raises(HydraException, match="outside the initialized plugin selection"):
             Plugins.instance().discover()
     defining = [f"{HERE}:ExternalSweeper", f"{HERE}:ExternalLauncher"]
-    with AuthorizationPolicy(plugins=["alias", f"{HERE}:AliasedSweeper", *defining]):
+    with AuthorizationPolicy(
+        allowed_plugins=["alias", f"{HERE}:AliasedSweeper", *defining]
+    ):
         found = Plugins.instance().discover()
     assert ExternalSweeper in found and ExternalLauncher in found
 
@@ -1138,7 +1143,7 @@ def test_defining_name_selector_requires_matching_class(
         _entry("alias", "AliasedSweeper"),
     )
     Plugins.instance().discover()
-    with AuthorizationPolicy(plugins=[f"{HERE}:ExternalSweeper"]):
+    with AuthorizationPolicy(allowed_plugins=[f"{HERE}:ExternalSweeper"]):
         sweepers = Plugins.instance().discover(Sweeper)
     assert ExternalSweeper in sweepers
     assert Impostor not in sweepers

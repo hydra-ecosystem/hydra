@@ -47,6 +47,7 @@ from hydra._internal.execution_policy import (
     _mediate_target_result,
     _reject_protected_reference,
     _resolve_execution_whitelist,
+    _target_permission_message,
     _validated_execution_policy,
     _with_full_key,
 )
@@ -97,17 +98,7 @@ def _warn_legacy_execution_whitelist(target: str) -> None:
         stacklevel += 1
         frame = frame.f_back
     deprecation_warning(
-        dedent(
-            f"""\
-            hydra.utils.instantiate() resolved _target_='{target}' with no
-            _execution_whitelist_. This preserves legacy behavior but is deprecated
-            because config-controlled targets can execute arbitrary code. This
-            warning will become an error in Hydra 1.5. Pass an execution whitelist
-            from trusted call-site code, or pass UNSAFE_DISABLE_EXECUTION_CHECKS to
-            explicitly keep legacy behavior.
-            See https://hydra.cc/docs/advanced/execution_whitelist/"""
-        ),
-        stacklevel=stacklevel,
+        _target_permission_message(target, refused=False), stacklevel=stacklevel
     )
 
 

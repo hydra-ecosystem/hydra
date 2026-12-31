@@ -1059,13 +1059,15 @@ def config_not_found_error(repo: IConfigRepository, tree: DefaultsTreeNode) -> N
     lines = "\n".join(descs)
     msg += "\nConfig search path:" + f"\n{lines}"
 
-    from hydra.core.plugins import _PLUGIN_REMEDY, Plugins
+    from hydra._internal.authorization import _GRANT_FIELDS
+    from hydra.core.plugins import Plugins
 
     skipped = Plugins.instance()._unauthorized_entry_points()
     if skipped:
         msg += (
-            f"\nInstalled plugins skipped as unauthorized: {', '.join(skipped)}"
-            f"\nIf one of them provides this config, {_PLUGIN_REMEDY}"
+            f"\nInstalled plugins that are not allowed: {', '.join(skipped)}"
+            "\nIf one of them provides this config, it needs permission. "
+            f"See {_GRANT_FIELDS['allowed_plugins'].page}"
         )
 
     raise MissingConfigException(

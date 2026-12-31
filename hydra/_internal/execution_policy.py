@@ -29,12 +29,14 @@ from hydra._internal._locate import _locate
 from hydra._internal.authorization import (
     _AUTHORIZATION_FRAMES,
     _CONFIG_LOAD_GUARD,
+    _GRANT_FIELDS,
     LEGACY,
     UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
     _Activation,
     _check_legacy_supported,
     _Delta,
     _effective_policy,
+    _permission_message,
     _Replace,
     _UnsafeDisableAuthorizationChecks,
 )
@@ -1076,9 +1078,9 @@ def _reject_process_environment_mutation(
             _with_full_key(
                 dedent(
                     f"""\
-                    Target '{target_name}' cannot modify the process environment from
-                    legacy declarative configuration. Pass an execution whitelist from
-                    trusted Python code to authorize it."""
+                    Target '{target_name}' cannot modify the process environment without
+                    permission.
+                    See https://hydra.cc/docs/advanced/execution_whitelist/"""
                 ),
                 full_key,
             )
@@ -1170,8 +1172,7 @@ def _validate_execution_whitelist_pattern(pattern: Any) -> str:
             dedent(f"""\
                 Invalid _execution_whitelist_ entry '{pattern}'. Only trailing '.*'
                 package wildcards are supported. The wildcard '*' is not allowed
-                as an execution whitelist pattern. To preserve legacy all-target
-                behavior, pass UNSAFE_DISABLE_EXECUTION_CHECKS explicitly.""")
+                as an execution whitelist pattern.""")
         )
     prefix = pattern[:-2]
     if prefix == "" or prefix.endswith("."):
@@ -1301,7 +1302,7 @@ def _resolve_execution_whitelist(
 
 def _get_active_execution_whitelist() -> NormalizedExecutionWhitelist:
     """Return the normalized execution whitelist active in this context."""
-    active = _effective_policy().execution_whitelist
+    active = _effective_policy().granted("execution_whitelist")
     return None if active is LEGACY else active
 
 
@@ -1439,66 +1440,34 @@ def _resolved_from_note(target_name: str, resolved_from: str) -> str:
     return "" if resolved_from == target_name else f" (resolved from '{resolved_from}')"
 
 
-_EXECUTION_WHITELIST_DOC_URL = "https://hydra.cc/docs/advanced/execution_whitelist/"
+_EXECUTION_HELP = f"\nSee {_GRANT_FIELDS['execution_whitelist'].page}"
 
 
-def _logging_target_help(full_key: str) -> str:
-    if full_key != "hydra.logging":
-        return ""
-    return f"\nSee {_EXECUTION_WHITELIST_DOC_URL}"
-
-
-def _blacklisted_target_message(
-    target_name: str, resolved_from: str, full_key: str
+def _target_permission_message(
+    target_name: str, resolved_from: str | None = None, refused: bool = True
 ) -> str:
-    resolved_note = _resolved_from_note(target_name, resolved_from)
-    if _is_non_whitelistable_target(target_name):
-        guidance = (
-            "This target cannot be authorized by an execution whitelist. "
-            "UNSAFE_DISABLE_EXECUTION_CHECKS explicitly disables all safety checks."
-        )
-        if target_name.startswith(("operator.", "_operator.")):
-            guidance = "Set '_target_' to the intended callable instead. " + guidance
-    else:
-        guidance = (
-            "Pass _execution_whitelist_ from trusted Python code to authorize it. "
-            "Authorization accepts the behavior its arguments can request."
-        )
-    return (
-        f"Target '{target_name}'{resolved_note} is blacklisted on the legacy "
-        f"(no-whitelist) path. {guidance}" + _logging_target_help(full_key)
-    )
+    request = target_name
+    if resolved_from not in (None, target_name):
+        request += f" (resolved from {resolved_from})"
+    return _permission_message("execution_whitelist", [request], refused)
 
 
-def _not_whitelisted_message(
-    target_name: str, resolved_from: str, full_key: str
-) -> str:
-    resolved_note = _resolved_from_note(target_name, resolved_from)
-    if full_key == "hydra.logging":
-        return dedent(
-            f"""\
-            Logging target '{target_name}'{resolved_note} is not in the Hydra execution whitelist.
-            Add it to execution_whitelist= on @hydra.main(), or use
-            hydra.utils.execution_whitelist() around logging setup from trusted Python
-            code.
-            See {_EXECUTION_WHITELIST_DOC_URL}"""
-        )
-    return dedent(
-        f"""\
-        Target '{target_name}'{resolved_note} is not in the Hydra execution whitelist.
-        Pass _execution_whitelist_ from trusted code to allow expected targets."""
-    )
+def _blacklisted_target_message(target_name: str, resolved_from: str) -> str:
+    if not _is_non_whitelistable_target(target_name):
+        return _target_permission_message(target_name, resolved_from)
+    message = _non_whitelistable_target_message(target_name, resolved_from)
+    if target_name.startswith(("operator.", "_operator.")):
+        message += "\nSet '_target_' to the intended callable instead."
+    return message
 
 
-def _non_whitelistable_target_message(
-    target_name: str, resolved_from: str, full_key: str
-) -> str:
+def _non_whitelistable_target_message(target_name: str, resolved_from: str) -> str:
     resolved_note = _resolved_from_note(target_name, resolved_from)
     if target_name == "hydra._internal.instantiate._instantiate2.instantiate":
         return (
             f"Target '{target_name}'{resolved_note} cannot be authorized because "
             "reentrant instantiate calls do not safely inherit the effective whitelist."
-            + _logging_target_help(full_key)
+            + _EXECUTION_HELP
         )
     message = dedent(
         f"""\
@@ -1506,7 +1475,7 @@ def _non_whitelistable_target_message(
         execution whitelist because it can expose or modify existing Python code
         or authorization state. Access this state from trusted Python code instead."""
     )
-    return message + _logging_target_help(full_key)
+    return message + _EXECUTION_HELP
 
 
 def _reject_non_whitelistable_target(
@@ -1522,7 +1491,7 @@ def _reject_non_whitelistable_target(
     ):
         raise InstantiationException(
             _with_full_key(
-                _non_whitelistable_target_message(target_name, resolved_from, full_key),
+                _non_whitelistable_target_message(target_name, resolved_from),
                 full_key,
             )
         )
@@ -1582,7 +1551,7 @@ def _authorize_target_name(
         if _is_blacklisted_target(target_name):
             raise InstantiationException(
                 _with_full_key(
-                    _blacklisted_target_message(target_name, resolved_from, full_key),
+                    _blacklisted_target_message(target_name, resolved_from),
                     full_key,
                 )
             )
@@ -1591,7 +1560,7 @@ def _authorize_target_name(
     ):
         raise InstantiationException(
             _with_full_key(
-                _not_whitelisted_message(target_name, resolved_from, full_key),
+                _target_permission_message(target_name, resolved_from),
                 full_key,
             )
         )
@@ -1753,9 +1722,8 @@ def _authorize_target_invocation(
         msg = dedent(
             """\
             Target 'builtins.iter' cannot use its two-argument callback form from
-            legacy configuration. Use one-argument iter(iterable), or pass an
-            execution whitelist from trusted Python code to authorize callback
-            iteration."""
+            a config without permission. Use one-argument iter(iterable).
+            See https://hydra.cc/docs/advanced/execution_whitelist/"""
         )
         raise InstantiationException(_with_full_key(msg, full_key))
 
@@ -1774,8 +1742,8 @@ def _authorize_target_invocation(
                 Target '{target_name}' cannot configure callable attributes,
                 children, or wrappers from legacy configuration (unsafe parameters: {joined}).
                 Only one positional spec and the name, spec, and spec_set keyword
-                parameters are allowed on this path. Pass an execution whitelist
-                from trusted Python code to authorize other constructor arguments."""
+                parameters are allowed without permission.
+                See https://hydra.cc/docs/advanced/execution_whitelist/"""
             )
             raise InstantiationException(_with_full_key(msg, full_key))
 
@@ -1792,8 +1760,8 @@ def _authorize_target_invocation(
                 msg = dedent(
                     f"""\
                     Target '{target_name}' cannot be used for dynamic class construction
-                    from legacy configuration. Pass an execution whitelist from trusted
-                    Python code to authorize the constructor and the returned class."""
+                    without permission.
+                    See https://hydra.cc/docs/advanced/execution_whitelist/"""
                 )
                 raise InstantiationException(_with_full_key(msg, full_key))
 
@@ -1805,10 +1773,9 @@ def _authorize_target_invocation(
         return target, args, kwargs
     msg = dedent(
         f"""\
-        Target '{target_name}' cannot be used for dynamic class construction from
-        legacy configuration. Only one-argument type(obj) introspection is
-        allowed on this path. Pass an execution whitelist from trusted Python
-        code to authorize the constructor and the returned class."""
+        Target '{target_name}' cannot be used for dynamic class construction without
+        permission. Only one-argument type(obj) introspection is allowed.
+        See https://hydra.cc/docs/advanced/execution_whitelist/"""
     )
     raise InstantiationException(_with_full_key(msg, full_key))
 
