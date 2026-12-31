@@ -140,41 +140,39 @@ slice adds a list by adding a row and its check.
 
 ### Which policy applies
 
-`hydra.main()`, an initializer and each worker job open a session with a policy. A
-`with policy:` block applies on top, as in the base design. A *context* here is a thread,
-an `asyncio` task or a copied context.
+A policy is a scope. It is active in the thread or task that entered it, from its start
+to its end. Nothing remains after it.
 
-1. A context that opens a session, or enters a `with policy:` block, chooses its own
-   policy. It adds to the policy that the context already has: the one that it chose
-   before, or else the one from rules 2 and 3. It never starts from the plain defaults
-   while one of these exists. Nothing in another context changes this policy.
-2. Any other context gets the policy of the open session when it first uses Hydra, and
-   keeps it, also after the session closes.
-3. When rule 2 has no single answer, Hydra gives an error. This is the case when the open
-   sessions have different policies, or when the open session differs from the policy that
-   the context already has. The context then needs its own `with policy:` block, which
-   replaces what it had. This block starts from `strict()`, because no other start is
-   certain.
+- `with policy:` is a scope. It adds to the policy that is active around it.
+- `hydra.main()` and an initializer open a session. It is a scope with the policy that is
+  active when it starts. The session of `hydra.main()` lasts until it returns. That of an
+  initializer lasts until its `with` block ends, or until `GlobalHydra.clear()`.
+- A job of a launcher is a scope with exactly the policy of the run that started it, also
+  on another machine. Hydra sends the policy with the job. A value in the config of a job
+  never adds a permission.
+- Without a scope, the defaults of the release apply.
 
-So a thread never changes to another policy silently. A thread pool can serve several
-sessions one after another when their policies are equal. Otherwise its tasks use a block.
+`compose()` uses the initialized Hydra. It runs with the policy of that session, also when
+another thread or a later notebook cell calls it. This is the only place where a policy
+reaches another thread, and only during the call. Other checks in that thread, for example
+in `instantiate()`, use its own scopes.
 
-Hydra keeps the policy of a context in a context variable, so tasks and copied contexts
-inherit it. A new thread starts without it. For such threads, Hydra keeps the open
-sessions in one process-wide list. As today, `GlobalHydra.clear()` ends the session of an
-initializer, and never the session of `hydra.main()` or of a worker job. Restoring the
-state of Hydra does not change the list. A lock covers opening and closing. When a session
-closes, or fails to open, Hydra restores its own state from before it. This replaces the
-lookup through `GlobalHydra` in #3651.
+A new thread starts without a scope in the standard build of Python. An application copies
+the scopes into it in the standard way of Python, or enters a policy in it:
 
-A forked child process keeps the policy of the sessions that were open in its parent, by
-the same rules. It does not restore the state of its parent. A process that starts fresh,
-as `multiprocessing` does by default in Python 3.14, has no policy until its code enters
-one. Hydra's launchers do that for their workers. A `with policy:` block without a session
-does not reach threads that start inside it. The documentation lists these limits.
+```python
+Thread(target=contextvars.copy_context().run, args=(work,)).start()
+```
 
-Hydra cannot see where a thread came from. A thread that first uses Hydra after its
-session closed gets the policy that applies then.
+`asyncio` copies them into each task. A copied block belongs to its thread or task. A
+session or job that ended applies nowhere, also not in a copy. A forked process has the scopes of
+the thread that forked. A process that starts fresh has none.
+
+Hydra keeps the scopes in one context variable. This replaces the lookup through
+`GlobalHydra` in #3651, where the policy of a session also reached other threads.
+
+A class that trusted code registers as a plugin belongs to the innermost scope. Without a
+scope it is registered for the process.
 
 ### One reporting function
 
@@ -334,7 +332,7 @@ A rerun keeps the saved overrides and adds the newly typed ones after them. For
 | Commands as exact text | Patterns | A pattern for shell text is easy to get wrong. |
 | No values for environment variables | Check values too | The list stays short. The application decides which names are safe. |
 | Messages link to a page | Print the line to add | People should read the risk first. It also removes quoting for several shells. |
-| A thread keeps its first policy, and a conflict is an error | Follow the newest session, or combine two policies | No other thread can widen a policy, and Hydra never guesses. |
+| A policy is a scope of one thread | Share the policy of a session with all threads | No thread can change the policy of another one, and an ended policy cannot spread. |
 
 ## Requirement coverage
 

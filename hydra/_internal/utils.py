@@ -574,7 +574,7 @@ def _run_hydra(
         _baseline_grants,
         _describe_policy,
         _effective_policy,
-        _InitializationFrame,
+        _InitializationSession,
     )
     from hydra.core.global_hydra import GlobalHydra
     from hydra.core.override_parser.overrides_parser import OverridesParser
@@ -646,7 +646,7 @@ def _run_hydra(
                     _declare_source(element, "invocation")
 
     # The invocation is a session; closing its frame restores what it replaced.
-    with run_and_report(lambda: _InitializationFrame(closes_on_clear=False)) as frame:
+    with run_and_report(lambda: _InitializationSession(closes_on_clear=False)) as frame:
         search_path = run_and_report(create_search_path)
         run_and_report(add_conf_dir)
         hydra = run_and_report(

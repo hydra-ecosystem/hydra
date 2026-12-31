@@ -5,6 +5,7 @@ import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from itertools import takewhile
 from typing import Any, NamedTuple
 
 from hydra.errors import ConfigCompositionException, HydraException
@@ -224,25 +225,19 @@ class _Delta(NamedTuple):
 _EffectivePolicy = _Delta
 
 
-class _ActivationId:
-    """Payload-free identity of one activation."""
+class _Scope(NamedTuple):
+    """One policy that is active in a thread, task or copied context."""
 
-    __slots__ = ()
-
-
-class _Frame(NamedTuple):
-    """Immutable frame value; replace it in the ContextVar to change its payload."""
-
-    identity: _ActivationId
-    delta: _Delta
-    registrations: tuple[Any, ...] = ()
-    # Only policy scopes receive trusted registrations; execution-only adapters don't.
+    owner: Any
+    # A block holds what it sets. A session or job holds the complete policy.
+    values: _Delta
+    # Only policy blocks receive trusted registrations; execution-only ones do not.
     receives_registrations: bool = False
+    registrations: tuple[Any, ...] = ()
 
 
-_AUTHORIZATION_FRAMES: ContextVar[tuple[_Frame, ...]] = ContextVar(
-    "hydra_authorization_frames", default=()
-)
+# The scopes of this context, outermost first.
+_SCOPES: ContextVar[tuple[_Scope, ...]] = ContextVar("hydra_authorization", default=())
 _CONFIG_LOAD_GUARD: ContextVar[int] = ContextVar("hydra_config_load_guard", default=0)
 
 
@@ -262,32 +257,6 @@ def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
     return policy._replace(**changes)
 
 
-class _Session(NamedTuple):
-    """Policy an initializer captured, and what it already accounts for."""
-
-    policy: _EffectivePolicy
-    consumed: frozenset[_ActivationId]
-    # Number of baseline grants resolved into the policy; later ones add to it.
-    baseline: int
-
-
-# The policy of the job a launcher worker runs. Unlike a context variable, threads
-# that the job starts can see it, and restoring or clearing GlobalHydra keeps it.
-_worker_session: _Session | None = None
-
-
-def _current_session() -> _Session | None:
-    """The session of GlobalHydra, else that of the launcher job, if any."""
-    from hydra.core.global_hydra import GlobalHydra
-    from hydra.core.singleton import Singleton
-
-    global_hydra = Singleton._instances.get(GlobalHydra)
-    frame = getattr(global_hydra, "_initialization_frame", None)
-    if isinstance(frame, _InitializationFrame):
-        return frame.session
-    return _worker_session
-
-
 def _baseline_grants() -> tuple[Any, ...]:
     """Trusted registrations made outside any scope, without creating Plugins."""
     from hydra.core.plugins import Plugins
@@ -297,70 +266,69 @@ def _baseline_grants() -> tuple[Any, ...]:
     return tuple(plugins._baseline_grants) if isinstance(plugins, Plugins) else ()
 
 
+def _has_ended(scope: _Scope) -> bool:
+    return isinstance(scope.owner, _Session) and scope.owner.ended
+
+
 def _effective_policy(registered: tuple[Any, ...] = ()) -> _EffectivePolicy:
-    """Passive read of the policy active in this context.
+    """The policy of this context: the defaults, changed by each scope in order.
 
-    ``registered`` holds application baseline grants that apply beneath every frame.
-    An initialization session supplies the base; the frames and baseline grants it
-    captured are already resolved in it and never apply again.
+    ``registered`` holds the classes that trusted code registered outside any scope.
     """
-    return _resolve_policy(registered, _current_session())
-
-
-def _resolve_policy(
-    registered: tuple[Any, ...], session: _Session | None
-) -> _EffectivePolicy:
-    if session is None:
-        policy = _default_policy()._replace(registered_plugins=registered)
-        consumed: frozenset[_ActivationId] = frozenset()
-    else:
-        policy = session.policy._replace(
-            registered_plugins=session.policy.registered_plugins
-            + registered[session.baseline :]
-        )
-        consumed = session.consumed
-    for frame in _AUTHORIZATION_FRAMES.get():
-        if frame.identity in consumed:
+    policy = _default_policy()._replace(registered_plugins=registered)
+    for scope in _SCOPES.get():
+        if _has_ended(scope):
             continue
-        policy = _apply(policy, frame.delta)
-        if frame.registrations:
-            policy = policy._replace(
-                registered_plugins=policy.registered_plugins + frame.registrations
-            )
+        if isinstance(scope.owner, _Session):
+            policy, classes = scope.values, scope.owner.registrations
+        else:
+            policy, classes = _apply(policy, scope.values), scope.registrations
+        policy = policy._replace(registered_plugins=policy.registered_plugins + classes)
     return policy
 
 
-def _grant_in_active_frame(clazz: Any) -> bool:
-    """Grant a trusted registration to the innermost active policy scope, if any.
+def _enter(owner: Any, values: _Delta, receives_registrations: bool = False) -> None:
+    active = (scope for scope in _SCOPES.get() if not _has_ended(scope))
+    _SCOPES.set((*active, _Scope(owner, values, receives_registrations)))
 
-    Scopes that an initialization session consumed are skipped: the session itself
-    receives the registration through the baseline that closing it restores.
-    """
-    session = _current_session()
-    consumed = session.consumed if session is not None else frozenset()
-    frames = _AUTHORIZATION_FRAMES.get()
-    for index in reversed(range(len(frames))):
-        frame = frames[index]
-        if frame.receives_registrations and frame.identity not in consumed:
-            if not any(c is clazz for c in frame.registrations):
-                frame = frame._replace(registrations=(*frame.registrations, clazz))
-                # The frame's entry token still restores the state before it.
-                _AUTHORIZATION_FRAMES.set(
-                    (*frames[:index], frame, *frames[index + 1 :])
-                )
+
+def _leave(owner: Any) -> bool:
+    """Remove the innermost scope of the owner, also when others are inside it."""
+    scopes = _SCOPES.get()
+    for index in reversed(range(len(scopes))):
+        if scopes[index].owner is owner:
+            _SCOPES.set(scopes[:index] + scopes[index + 1 :])
             return True
     return False
 
 
-def _registration_scopes() -> tuple[Any, ...]:
-    """Identify the session and policy scopes that can receive a registration."""
-    session = _current_session()
-    frames = _AUTHORIZATION_FRAMES.get()
-    return (
-        # By identity: a nested session may hold an equal policy.
-        None if session is None else id(session),
-        *(frame.identity for frame in frames if frame.receives_registrations),
+def _registration_scopes() -> tuple[tuple[int, int], ...]:
+    """Index and owner of each scope that can receive a registration."""
+    return tuple(
+        (index, id(scope.owner))
+        for index, scope in enumerate(_SCOPES.get())
+        if (scope.receives_registrations or isinstance(scope.owner, _Session))
+        and not _has_ended(scope)
     )
+
+
+def _grant_registration(clazz: Any) -> bool:
+    """Grant a trusted registration to the innermost block or session, if any."""
+    receiving = _registration_scopes()
+    if not receiving:
+        return False
+    index, scopes = receiving[-1][0], _SCOPES.get()
+    scope = scopes[index]
+    session = scope.owner if isinstance(scope.owner, _Session) else None
+    known = scope.registrations if session is None else session.registrations
+    if any(c is clazz for c in known):
+        return True
+    if session is not None:
+        session.registrations = (*known, clazz)
+    else:
+        scope = scope._replace(registrations=(*known, clazz))
+        _SCOPES.set((*scopes[:index], scope, *scopes[index + 1 :]))
+    return True
 
 
 @contextmanager
@@ -474,15 +442,8 @@ def _reject_in_config_load(action: str) -> None:
         )
 
 
-# Entry tokens of the active policies in this context, with their owners. One
-# variable for all policies: a context keeps every variable ever set in it.
-_ACTIVATION_TOKENS: ContextVar[tuple[tuple[Any, Any], ...]] = ContextVar(
-    "hydra_authorization_tokens", default=()
-)
-
-
 class _Activation:
-    """Push one frame per entry; tokens are per-context, so reuse and nesting work."""
+    """Each entry is a scope of its own, so one object can be reused and nested."""
 
     _receives_registrations = False
 
@@ -491,23 +452,15 @@ class _Activation:
 
     def __enter__(self) -> Any:
         _reject_in_config_load("activate an authorization policy")
-        frames = _AUTHORIZATION_FRAMES.get()
-        frame = _Frame(_ActivationId(), self._delta, (), self._receives_registrations)
-        token = _AUTHORIZATION_FRAMES.set((*frames, frame))
-        _ACTIVATION_TOKENS.set((*_ACTIVATION_TOKENS.get(), (self, token)))
+        _enter(self, self._delta, self._receives_registrations)
         return self
 
     def __exit__(self, *args: Any) -> None:
-        entries = _ACTIVATION_TOKENS.get()
-        index = max(i for i, (owner, _) in enumerate(entries) if owner is self)
-        current = {frame.identity: frame for frame in _AUTHORIZATION_FRAMES.get()}
-        _AUTHORIZATION_FRAMES.reset(entries[index][1])
-        _ACTIVATION_TOKENS.set(entries[:index] + entries[index + 1 :])
-        # Keep payloads that still-active outer frames received while this one was open.
-        restored = _AUTHORIZATION_FRAMES.get()
-        updated = tuple(current.get(frame.identity, frame) for frame in restored)
-        if updated != restored:
-            _AUTHORIZATION_FRAMES.set(updated)
+        _reject_in_config_load("leave an authorization policy")
+        if not _leave(self):
+            raise RuntimeError(
+                "Cannot leave an authorization policy that is not active in this context"
+            )
 
 
 class AuthorizationPolicy(_Activation):
@@ -704,15 +657,16 @@ class _AuthorizationBootstrap(NamedTuple):
     selection: tuple[tuple[str, Any], ...] | None
 
 
-def _bootstrap_required(policy: _EffectivePolicy) -> bool:
-    """Only an all-LEGACY policy with namespace scanning allowed keeps the old contract."""
+def _checks_anything(policy: _EffectivePolicy) -> bool:
     return policy.legacy_plugin_discovery is False or any(
         getattr(policy, field) is not LEGACY for field in _GRANT_FIELDS
     )
 
 
-def _replacing(value: Any) -> Any:
-    return value if _is_unlisted(value) else _Replace(value)
+def _resolved(policy: _EffectivePolicy) -> _EffectivePolicy:
+    """A policy for another process, with the default permissions of this one."""
+    lists = {field: policy.granted(field) for field in _GRANT_FIELDS}
+    return policy._replace(**lists)
 
 
 @contextmanager
@@ -728,41 +682,50 @@ def authorization_worker_context(bootstrap: Any) -> Iterator[None]:
 
     from hydra.core.singleton import Singleton
 
-    global _worker_session
+    _reject_in_config_load("start a job")
     instances, resolvers = Singleton._instances, BaseContainer._resolvers
-    outer_session, token = _worker_session, None
-    if bootstrap is not None:
-        policy = bootstrap.policy
-        lists = {field: _replacing(getattr(policy, field)) for field in _GRANT_FIELDS}
-        delta = _Delta(**lists, legacy_plugin_discovery=policy.legacy_plugin_discovery)
-        frame = _Frame(_ActivationId(), delta, policy.registered_plugins, True)
-        token = _AUTHORIZATION_FRAMES.set((*_AUTHORIZATION_FRAMES.get(), frame))
-        _worker_session = _Session(policy, frozenset(), len(_baseline_grants()))
+
+    def restore() -> None:
+        Singleton._instances, BaseContainer._resolvers = instances, resolvers
+
+    active = _effective_policy(_baseline_grants())
+    session = _Session(active if bootstrap is None else bootstrap.policy, restore)
     try:
         yield
     finally:
-        if token is not None:
-            _AUTHORIZATION_FRAMES.reset(token)
-        _worker_session = outer_session
-        Singleton._instances, BaseContainer._resolvers = instances, resolvers
+        session.close()
+
+
+def _class_names(classes: Iterable[Any]) -> set[tuple[str, str]]:
+    """Name classes for a comparison between processes.
+
+    A class of the main script reaches a worker as a copy, and a multiprocessing worker
+    imports that script under another name.
+    """
+    return {
+        (c.__module__.replace("__mp_main__", "__main__"), c.__qualname__)
+        for c in classes
+    }
 
 
 def _check_restored_bootstrap(bootstrap: Any) -> None:
     """Refuse a restricted singleton snapshot whose policy is not installed."""
-    if bootstrap is None or not _bootstrap_required(bootstrap.policy):
+    if bootstrap is None or not _checks_anything(bootstrap.policy):
         return
-    # Restoring drops any session, so only active scopes and baseline grants count.
-    active, expected = _resolve_policy(_baseline_grants(), None), bootstrap.policy
-    # In-process workers see outer-scope registrations twice; compare them as sets.
-    if active._replace(registered_plugins=()) != expected._replace(
-        registered_plugins=()
-    ) or {id(c) for c in active.registered_plugins} != {
-        id(c) for c in expected.registered_plugins
-    }:
+    active, expected = _effective_policy(_baseline_grants()), bootstrap.policy
+    if _comparable(active) != _comparable(expected) or _class_names(
+        active.registered_plugins
+    ) != _class_names(expected.registered_plugins):
         raise HydraException(
             "Restoring Hydra state for a restricted authorization policy requires "
             "the launcher to enter authorization_worker_context() first"
         )
+
+
+def _comparable(policy: _EffectivePolicy) -> tuple[Any, ...]:
+    """What two policies must share to be the same: all but registered classes."""
+    lists = (policy.granted(field) for field in _GRANT_FIELDS)
+    return (*lists, policy.legacy_plugin_discovery)
 
 
 def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]:
@@ -778,10 +741,7 @@ def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]
         state: dict[str, Any] = {}
         if instance is not None:
             if isinstance(instance, GlobalHydra):
-                state = {
-                    "hydra": instance.hydra,
-                    "_initialization_frame": instance._initialization_frame,
-                }
+                state = {"hydra": instance.hydra, "_session": instance._session}
             elif isinstance(instance, Plugins):
                 state = {
                     "plugin_type_to_subclass_list": {
@@ -812,8 +772,81 @@ def _restore_singletons(snapshots: list[tuple[type, Any, dict[str, Any]]]) -> No
             Singleton._instances[kind] = instance
 
 
-class _InitializationFrame:
-    """Restore Hydra-owned registry state without copying application objects.
+class _Session:
+    """The scope of hydra.main(), an initializer or a job.
+
+    All contexts that copied the scope share this object, so its end counts in all.
+    """
+
+    closes_on_clear = False
+
+    def __init__(self, policy: _EffectivePolicy, restore: Callable[[], None]) -> None:
+        # Classes that trusted code registered in the session, outside any block.
+        self.registrations: tuple[Any, ...] = ()
+        self.ended = False
+        self._policy = policy
+        self._restore = restore
+        _enter(self, policy)
+
+    @contextmanager
+    def active(self) -> Iterator[None]:
+        """Apply the policy below the scopes of a context that does not have it."""
+        scopes = _SCOPES.get()
+        if self.ended or any(scope.owner is self for scope in scopes):
+            yield
+            return
+        token = _SCOPES.set((_Scope(self, self._policy), *scopes))
+        try:
+            yield
+        finally:
+            _SCOPES.reset(token)
+
+    def close(self, restore: bool = True) -> None:
+        owners = [scope.owner for scope in _SCOPES.get()]
+        if self in owners:
+            # A session that was left open inside this one ends with it. A running
+            # job keeps its scope, and what is inside the job ends with the job.
+            inside = owners[owners.index(self) + 1 :]
+            sessions = [owner for owner in inside if isinstance(owner, _Session)]
+            for session in reversed(
+                list(takewhile(lambda session: session.closes_on_clear, sessions))
+            ):
+                session.close(restore)
+        _leave(self)
+        if not self.ended:
+            self.ended = True
+            if restore:
+                self._restore()
+
+
+def _current_session() -> _Session | None:
+    owners = [scope.owner for scope in _SCOPES.get()]
+    return next(
+        (o for o in reversed(owners) if isinstance(o, _Session) and not o.ended), None
+    )
+
+
+def _end_replaced_sessions(instances: Any) -> None:
+    """End an initializer session whose GlobalHydra is replaced, as clear() does."""
+    from hydra.core.global_hydra import GlobalHydra
+    from hydra.core.singleton import Singleton
+
+    new = instances.get(GlobalHydra)
+    if isinstance(new, GlobalHydra) and new.is_initialized():
+        return
+    # Another thread can have opened the session of the replaced GlobalHydra.
+    replaced = Singleton._instances.get(GlobalHydra)
+    sessions = [getattr(replaced, "_session", None), _current_session()]
+    while sessions:
+        session = sessions.pop()
+        if session is not None and session.closes_on_clear and not session.ended:
+            _reject_in_config_load("replace GlobalHydra")
+            session.close(restore=False)
+            sessions.append(_current_session())
+
+
+class _InitializationSession(_Session):
+    """The session of hydra.main() or an initializer; a ``with`` block around its start.
 
     hydra.main() passes closes_on_clear=False: a task that clears GlobalHydra must
     not end the invocation's session or its plugins while other jobs still run.
@@ -825,51 +858,43 @@ class _InitializationFrame:
         from hydra.core.plugins import Plugins
         from hydra.core.singleton import Singleton
 
+        _reject_in_config_load("start an initializer")
         global_hydra = Singleton._instances.get(GlobalHydra)
         if isinstance(global_hydra, GlobalHydra) and global_hydra.is_initialized():
             raise ValueError(
-                "GlobalHydra is already initialized, call GlobalHydra.instance().clear() if you want to re-initialize"
+                "GlobalHydra is already initialized, call "
+                "GlobalHydra.instance().clear() if you want to re-initialize"
             )
-        self.closes_on_clear = closes_on_clear
-        self._closed = False
-        self._outer_warned = frozenset(_WARNED)
+        _end_replaced_sessions(Singleton._instances)
+        policy = _effective_policy(_baseline_grants())
+        warned = frozenset(_WARNED)
         _start_invocation()
-        self._snapshots = _snapshot_singletons(GlobalHydra, Plugins, SourcesRegistry)
-        for _, instance, _ in self._snapshots:
-            # A new session discovers plugins under its own policy; close() restores.
-            if isinstance(instance, Plugins) and instance._discovery_policy is not None:
-                active = _effective_policy()
-                discovered = instance._discovery_policy
-                if (active.allowed_plugins, active.legacy_plugin_discovery) != (
-                    discovered.allowed_plugins,
-                    discovered.legacy_plugin_discovery,
-                ):
-                    instance._discovery_policy = None
-        # The session keeps the policy active now, including the initializer's own.
-        baseline = _baseline_grants()
-        outer = _current_session()
-        self.session = _Session(
-            _effective_policy(baseline),
-            frozenset(frame.identity for frame in _AUTHORIZATION_FRAMES.get())
-            # Another thread's scopes that an outer session already resolved.
-            | (outer.consumed if outer is not None else frozenset()),
-            len(baseline),
-        )
+        snapshots = _snapshot_singletons(GlobalHydra, Plugins, SourcesRegistry)
+        plugins = Singleton._instances.get(Plugins)
+        discovered = getattr(plugins, "_discovery_policy", None)
+        if discovered is not None and (
+            policy.allowed_plugins != discovered.allowed_plugins
+            or policy.legacy_plugin_discovery != discovered.legacy_plugin_discovery
+        ):
+            # A new session discovers plugins under its own policy; closing restores.
+            plugins._discovery_policy = None  # type: ignore[union-attr]
 
-    def __enter__(self) -> "_InitializationFrame":
+        def restore() -> None:
+            _restore_singletons(snapshots)
+            _WARNED.clear()
+            _WARNED.update(warned)
+
+        super().__init__(policy, restore)
+        self._closes_on_clear = closes_on_clear
+
+    def __enter__(self) -> "_InitializationSession":
         from hydra.core.global_hydra import GlobalHydra
 
-        GlobalHydra.instance()._initialization_frame = self
+        GlobalHydra.instance()._session = self
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        # Not before it has started: until then GlobalHydra is not initialized.
+        self.closes_on_clear = self._closes_on_clear
         if exc_type is not None:
             self.close()
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        _restore_singletons(self._snapshots)
-        _WARNED.clear()
-        _WARNED.update(self._outer_warned)

@@ -9,6 +9,7 @@ import re
 import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any, Callable
 
@@ -18,7 +19,7 @@ from pytest import mark, param, raises
 from hydra import TaskFunction
 from hydra._internal._locate import _locate
 from hydra._internal.authorization import (
-    _AUTHORIZATION_FRAMES,
+    _SCOPES,
     LEGACY,
     AuthorizationPolicy,
     _effective_policy,
@@ -39,9 +40,9 @@ _SCAN_SENTINEL = "worker_scan_sentinel"
 def _report_worker_policy(_: DictConfig) -> Any:
     policy = _effective_policy()
     scanned = f"hydra_plugins.{_SCAN_SENTINEL}" in sys.modules
-    # Threads that a job starts must not fall back to the default policy.
+    # A thread that a job starts has the policy when it copies the context.
     with ThreadPoolExecutor(max_workers=1) as executor:
-        in_thread = executor.submit(_effective_policy).result()
+        in_thread = executor.submit(copy_context().run, _effective_policy).result()
     same = in_thread._replace(registered_plugins=()) == policy._replace(
         registered_plugins=()
     )
@@ -391,7 +392,7 @@ class LauncherTestSuite:
                 # Without a scan, a namespace-only plugin needs a trusted registration.
                 for _, clazz in under_test:
                     Plugins.instance().register(clazz)
-            frames = _AUTHORIZATION_FRAMES.get()
+            scopes = _SCOPES.get()
             instances = Singleton._instances
             if not launcher_class.supports_authorization_bootstrap:
                 # Unsupported launchers are refused before any job is dispatched.
@@ -416,7 +417,7 @@ class LauncherTestSuite:
                     else:
                         assert ret.return_value == (expected, False, False, True)
             # After success or failure the caller's scope is intact.
-            assert _AUTHORIZATION_FRAMES.get() == frames
+            assert _SCOPES.get() == scopes
             assert Singleton._instances is instances
         assert not marker.exists(), "a worker scanned the hydra_plugins namespace"
 

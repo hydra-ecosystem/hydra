@@ -3332,6 +3332,7 @@ def test_clear_in_task_keeps_plugins_for_later_jobs(tmp_path: Path) -> None:
 _SESSION_APP = """
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 import hydra
 from hydra._internal.authorization import _effective_policy
@@ -3344,7 +3345,9 @@ def show(cfg):
     here = _effective_policy().granted("allowed_search_path_entries")
     with ThreadPoolExecutor() as executor:
         thread = executor.submit(_effective_policy).result()
-    assert thread.granted("allowed_search_path_entries") == here
+        copied = executor.submit(copy_context().run, _effective_policy).result()
+    assert thread.granted("allowed_search_path_entries") is LEGACY
+    assert copied.granted("allowed_search_path_entries") == here
     print(cfg.x, "LEGACY" if here is LEGACY else here)
     # Applications may replace the session, also between multirun jobs.
     GlobalHydra.instance().clear()

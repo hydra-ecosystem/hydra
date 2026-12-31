@@ -3796,13 +3796,13 @@ def test_authorization_shared_unsafe_value_names_shared_constant() -> None:
     )
 
 
-def test_authorization_frames_are_immutable_values() -> None:
+def test_authorization_context_is_an_immutable_value() -> None:
     with AuthorizationPolicy(allowed_plugins=["a.b"]):
-        (frame,) = authorization._AUTHORIZATION_FRAMES.get()
+        (entry,) = authorization._SCOPES.get()
         with raises(AttributeError):
-            frame.delta = authorization._Delta()  # type: ignore[misc]
+            entry.policy = authorization._Delta()  # type: ignore[misc]
         with raises(AttributeError):
-            frame.identity.payload = 1  # type: ignore[attr-defined]
+            entry.policy.allowed_plugins = ()  # type: ignore[misc]
 
 
 def test_authorization_contexts_restore_after_exceptions() -> None:
@@ -3813,12 +3813,12 @@ def test_authorization_contexts_restore_after_exceptions() -> None:
                     raise RuntimeError("inner")
         assert _active("allowed_plugins") == ("a.b",)
         assert _active("execution_whitelist") is authorization.LEGACY
-    assert authorization._AUTHORIZATION_FRAMES.get() == ()
+    assert authorization._SCOPES.get() == ()
 
 
 def test_authorization_state_is_protected_implementation_state() -> None:
     policy = execution_policy._capture_execution_policy()
-    assert authorization._AUTHORIZATION_FRAMES in policy.protected_objects
+    assert authorization._SCOPES in policy.protected_objects
     assert authorization._CONFIG_LOAD_GUARD in policy.protected_objects
     for value in (
         AuthorizationPolicy(allowed_plugins=["a.b"]),

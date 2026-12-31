@@ -27,9 +27,9 @@ from typing import (
 
 from hydra._internal._locate import _locate
 from hydra._internal.authorization import (
-    _AUTHORIZATION_FRAMES,
     _CONFIG_LOAD_GUARD,
     _GRANT_FIELDS,
+    _SCOPES,
     LEGACY,
     UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
     _Activation,
@@ -402,7 +402,16 @@ NON_WHITELISTABLE_TARGETS = frozenset(
         "unittest.mock.patch.object",
     }
 ) | frozenset(_CALLABLE_DESCRIPTOR_BINDING_TARGETS.values())
-NON_WHITELISTABLE_TARGET_PREFIXES = ("gc.", "inspect.")
+NON_WHITELISTABLE_TARGET_PREFIXES = (
+    "gc.",
+    "inspect.",
+    # They open or end a session, or change what is registered.
+    "hydra.core.global_hydra.GlobalHydra",
+    "hydra.core.plugins.Plugins",
+    "hydra.core.singleton.Singleton",
+    "hydra.initialize",
+    "hydra.main",
+)
 
 # These additional callables cannot be safely authorized by the target-name
 # whitelist, but retain temporary legacy compatibility while users migrate.
@@ -541,8 +550,8 @@ def _capture_execution_policy() -> _ExecutionPolicySnapshot:
         LEGACY_COMPATIBLE_NON_WHITELISTABLE_TARGETS,
         DISCOVERY_TARGETS,
         _PROTECTED_FUNCTION_ATTRIBUTES,
-        _AUTHORIZATION_FRAMES,
         _CONFIG_LOAD_GUARD,
+        _SCOPES,
         _EXECUTION_POLICY_CONTEXT,
         _TRUSTED_INTERNAL_TARGET_CONTEXT,
     )

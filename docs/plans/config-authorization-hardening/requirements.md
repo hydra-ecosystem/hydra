@@ -53,14 +53,14 @@ Out of scope:
 - What a config reads. A config can read environment variables.
 - Fresh processes that the application starts by itself, for example with the `spawn` or
   `forkserver` method of `multiprocessing`. They do not get the policy and must enter one
-  of their own. A forked process keeps the policy of its parent.
+  of their own. A forked process keeps the policy of the thread that forked.
 - Files that the application writes itself.
 - Policy support in the RQ and local Ray launchers (#3652, #3653) and the removal of
   `ray_aws` (#3654). They are separate work for Hydra 1.4.
-- Independent sessions in several threads. Hydra keeps process-wide state. A policy given
-  to `hydra.main()` or an initializer applies in the threads that the application starts.
-  Beyond that, a rare combination of sessions may refuse too much. It must not allow more
-  than the policy of the current context allows.
+- Sharing a policy between threads. A policy is active only in the thread or task that
+  entered it, and ends with it. A new thread has the defaults of the release, so in Hydra
+  1.4 it only warns. An application copies the policy into a thread with Python's
+  `contextvars.copy_context()`, or enters a policy there. The documentation says so.
 
 ## Common rules
 

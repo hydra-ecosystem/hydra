@@ -83,8 +83,8 @@
       "state": "planned",
       "role": "implementation",
       "intent": {
-        "title": "[config-authorization-hardening/3] Keep the policy of each context",
-        "responsibility": "Hydra core implementer: open sessions in one process-wide list, the three rules of the design, and the policy transport to workers.",
+        "title": "[config-authorization-hardening/3] Make a policy a scope of one thread",
+        "responsibility": "Hydra core implementer: all scopes in one context variable, sessions and jobs as scopes, and the policy transport to workers.",
         "paths": [
           "hydra/_internal/authorization.py",
           "hydra/core/global_hydra.py",
@@ -98,30 +98,36 @@
           "tests/test_authorization_state.py",
           "plugins/hydra_joblib_launcher/tests/test_joblib_launcher.py",
           "plugins/hydra_submitit_launcher/tests/test_submitit_launcher.py",
-          "website/docs/advanced/authorization.md"
+          "website/docs/advanced/authorization.md",
+          "website/docs/advanced/execution_whitelist/scopes.md",
+          "website/docs/advanced/plugins/develop.md",
+          "hydra/compose.py",
+          "hydra/core/plugins.py",
+          "hydra/extra/pytest_plugin.py"
         ],
         "dependencies": [
           "config-authorization-hardening/2"
         ],
         "acceptance": [
-          "A session or block in a thread without a policy never starts from the plain defaults while a session is open. A block after a conflict starts from strict(). A forked child keeps the policy of its parent.",
-          "A session that opens inside a 'with policy:' block keeps the policy of the block, for example hydra.main() inside strict().",
-          "The three rules: threads, tasks, copied contexts, nested sessions, a reused thread pool, and a thread that outlives its session.",
+          "A policy is active only in the thread, task or copied context that entered it, from its start to its end: blocks, sessions, nested sessions, blocks that end out of order, and a thread pool.",
+          "A new thread has the defaults. With contextvars.copy_context() and in an asyncio task it has a copy. No other thread can change a block in it.",
+          "The policy of an ended session or job applies nowhere: not in a new session, another thread, a copied context, or a block on top of it, also when it ended in another thread or task.",
+          "A session that opens inside a 'with policy:' block keeps the policy of the block, for example hydra.main() inside strict(). compose() uses the policy of the session from every thread.",
           "GlobalHydra.clear() ends the session of an initializer and restores the state from before it. In hydra.main() and in a worker job, the session and its policy stay.",
-          "A conflict of policies is an error. No sequence in the tests changes the policy of another context.",
-          "AC1: a Basic, Joblib and Submitit job has the policy of its parent, also in threads that it starts.",
+          "AC1: a Basic, Joblib and Submitit job has exactly the policy of its run. A value in the config of the job adds nothing.",
+          "A registered plugin class belongs to the block or session in which it was registered.",
           "A config cannot select the functions that open a session, make a grant or register a plugin."
         ]
       },
       "display": {
-        "summary": "A thread keeps its policy; a conflict is an error; workers get the whole policy.",
+        "summary": "A policy is a scope of one thread and ends with it; a job gets the policy of its run.",
         "production": [
-          380,
-          580
+          200,
+          350
         ],
         "tests": [
-          400,
-          650
+          350,
+          600
         ]
       }
     },

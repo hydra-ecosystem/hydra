@@ -95,7 +95,8 @@ def execute_job(hydra_context, config, overrides, singleton_state):
 `authorization_worker_context()` is internal to Hydra in this release and may
 move. The example launcher plugin does not implement this contract yet.
 
-The policy also applies in threads that the job starts. The context restores the
+The policy applies to the job. Threads that the job starts need
+[a copy of it](../authorization.md#threads-and-jobs). The context restores the
 worker's previous policy and Hydra state when the job ends, also when it fails.
 A reused worker therefore starts each job clean.
 `Singleton.set_state()` refuses a restricted state when the context is not

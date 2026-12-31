@@ -3,18 +3,18 @@ artifact: swe-design-review-attestation
 schema_version: 4
 scope_key: 7ff2fb1868a12ead8960db038b806f2f90aad0e28634ec71cf603708214f888c
 scope: {"kind": "path", "primary_target": "docs/plans/config-authorization-hardening/high-level-design.md", "repository": ".", "selector": "docs/plans/config-authorization-hardening/high-level-design.md"}
-review_content_identity_sha256: cc89fdc28e0f33857a8c1b064d6efd84b66bbc6d9c4b4bf2245bf69ae0fd244a
-target_content_identity_sha256: 0c916f03d4e367ecc23a4bf3d1a9c505cedb93f048b11ebef48b6c1b74f0e1e9
-baseline_content_identity_sha256: 824cd668eb92cff2797775b7f9ed1e1e0cf7b5f3ea814f916651caf60e9c5ac8
-target_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/high-level-design.md", "repository": ".", "sha256": "60457bac642993dd807b9a2da581b063a723f07d2fba6472cd98502fd0dd2d76"}]
-baseline_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "sha256": "b32bd2fe6bca0c6ca065eaa7eb4776053c4b9971d262a681df33d7208f4f7558"}]
-design_dependency_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "sha256": "b32bd2fe6bca0c6ca065eaa7eb4776053c4b9971d262a681df33d7208f4f7558"}]
+review_content_identity_sha256: 677238b5155e9f1cf09e3bd0f4138438fd88a23a7290832bae9e1ee2231d8438
+target_content_identity_sha256: d3f16dff81ca57f565ff34f7eb387b0de591bee40bf72d1e442d8085761d3785
+baseline_content_identity_sha256: ff68ce17e2c4b3cc805ed2e76f5efcddba96dfbe20910cdfb1bffe499665ffc9
+target_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/high-level-design.md", "repository": ".", "sha256": "aa0b79bba483817fcc3b6c4252e4ebe95a26d23b0241a33f292b6a126e6e4536"}]
+baseline_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "sha256": "38701b063ccc8057e2f0fd550f0b547ad6fc545478f8c29d07aefed1f7e7ee10"}]
+design_dependency_documents: [{"executable": false, "path": "docs/plans/config-authorization-hardening/requirements.md", "repository": ".", "sha256": "38701b063ccc8057e2f0fd550f0b547ad6fc545478f8c29d07aefed1f7e7ee10"}]
 document_repository: "."
 document_path: "docs/plans/config-authorization-hardening/high-level-design.md"
-document_revision_provenance: "08c37cca6d20301da830673b356acb431c9a84f3"
-document_sha256: 60457bac642993dd807b9a2da581b063a723f07d2fba6472cd98502fd0dd2d76
+document_revision_provenance: "cd07cbd8729754123d58cc8cc25f222da5898ed3"
+document_sha256: aa0b79bba483817fcc3b6c4252e4ebe95a26d23b0241a33f292b6a126e6e4536
 verdict: clean
-attested_at: 2026-12-31T16:43:58Z
+attested_at: 2026-12-31T19:49:48Z
 ---
 <!-- swe-design-review-attestation:v4 -->
 

@@ -32,12 +32,20 @@ class Singleton(type):
 
     @staticmethod
     def set_state(state: Any) -> None:
-        from hydra._internal.authorization import _check_restored_bootstrap
+        from hydra._internal.authorization import (
+            _check_restored_bootstrap,
+            _current_session,
+            _end_replaced_sessions,
+        )
+        from hydra.core.global_hydra import GlobalHydra
         from hydra.core.plugins import Plugins
 
         bootstrap = state.get("authorization_bootstrap")
         _check_restored_bootstrap(bootstrap)
+        _end_replaced_sessions(state["instances"])
         Singleton._instances = state["instances"]
+        if GlobalHydra in Singleton._instances:
+            GlobalHydra.instance()._session = _current_session()
         # Rebuild the Plugins singleton under the installed policy.
         Plugins.instance()._adopt(bootstrap)
         BaseContainer._resolvers = deepcopy(state["omegaconf_resolvers"])
