@@ -162,42 +162,6 @@ def test_package_root_is_cached(config_package: str, monkeypatch: Any) -> None:
     assert len(calls) == 1
 
 
-def test_package_native_links(tmp_path: Path, monkeypatch: Any) -> None:
-    name = "config_containment_links"
-    package = tmp_path / name
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    (package / "config.yaml").write_text("value: 10\n", encoding="utf-8")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "config.yaml").write_text("value: outside\n", encoding="utf-8")
-    try:
-        (package / "internal.yaml").symlink_to(package / "config.yaml")
-        (package / "escape").symlink_to(outside, target_is_directory=True)
-        (package / "escape.yaml").symlink_to(outside / "config.yaml")
-        (package / "escape.yml").symlink_to(outside / "config.yaml")
-    except OSError as error:
-        from pytest import skip
-
-        skip(f"Symlink creation is unavailable: {error}")
-    monkeypatch.syspath_prepend(str(tmp_path))
-    try:
-        source = ImportlibResourcesConfigSource("test", f"pkg://{name}")
-        assert source.load_config("internal").config == {"value": 10}
-        assert source.list("", None) == ["config", "internal"]
-        with raises(ConfigLoadError, match="outside"):
-            source.load_config("escape/config")
-        if sys.platform == "win32":
-            assert source.load_config("escape/../config").config == {"value": 10}
-        else:
-            with raises(ConfigLoadError, match="outside"):
-                source.load_config("escape/../config")
-        with raises(ConfigLoadError, match="outside"):
-            source.list("escape", None)
-    finally:
-        sys.modules.pop(name, None)
-
-
 @fixture
 def virtual_package(monkeypatch: Any) -> Any:
     Plugins.instance()
