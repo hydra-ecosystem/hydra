@@ -265,7 +265,9 @@ def test_source_grants_are_canonical_at_capture(
     from hydra.errors import ConfigCompositionException
 
     monkeypatch.chdir(tmp_path)
-    policy = AuthorizationPolicy(allowed_search_path_entries=["conf"])
+    policy = AuthorizationPolicy(
+        allowed_search_path_entries=[f"file://{tmp_path}/x/../conf"]
+    )
     monkeypatch.chdir("/")
     with policy:
         granted = authorization._effective_policy().granted(

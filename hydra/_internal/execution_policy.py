@@ -426,6 +426,9 @@ LEGACY_COMPATIBLE_NON_WHITELISTABLE_TARGETS = frozenset(
         "builtins.setattr",
         "builtins.type.__getattribute__",
         "hydra._internal.instantiate._instantiate2.instantiate",
+        # Its overrides count as text that the application wrote.
+        "hydra.compose",
+        "hydra.compose.compose",
     }
 )
 

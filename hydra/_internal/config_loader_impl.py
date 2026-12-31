@@ -22,11 +22,13 @@ from omegaconf.errors import (
 from omegaconf.omegaconf import _select_one
 
 from hydra._internal.authorization import (
-    _INVOCATION_MARKER,
-    _INVOCATION_OVERRIDE,
+    _OVERRIDE,
+    _PYTHON,
+    _TYPED,
     _config_load_guard,
     _declare_source,
     _source_key,
+    _TypedOverride,
 )
 from hydra._internal.config_repository import (
     CachingConfigRepository,
@@ -52,6 +54,8 @@ from hydra.errors import (
 from hydra.plugins.config_source import ConfigResult, ConfigSource
 from hydra.types import RunMode
 
+_TYPED_MARKER = "_hydra_typed"
+
 
 class ConfigLoaderImpl(ConfigLoader):
     """
@@ -65,8 +69,8 @@ class ConfigLoaderImpl(ConfigLoader):
         self.config_search_path = config_search_path
         self.repository = ConfigRepository(config_search_path=config_search_path)
         self._active_repository: IConfigRepository | None = None
-        # Sources the activated run/multirun invocation selected literally; only its
-        # sweep recomposition reuses them. Compose and inspection never change it.
+        # Sources of a typed override of the activated run/multirun invocation; only
+        # its sweep recomposition reuses them. Compose and inspection never change it.
         self._invocation_sources: frozenset[str] = frozenset()
 
     def get_override_aliases(self, config_name: str | None) -> OverrideAliases:
@@ -103,12 +107,11 @@ class ConfigLoaderImpl(ConfigLoader):
                     message=f"{e}\nAlias expansion: {overrides[index]!r} -> {expanded[index]!r}",
                 ) from e
             raise
-        for index, (original, override) in enumerate(zip(overrides, parsed)):
+        for original, override in zip(overrides, parsed):
             if original != override.input_line:
-                override.original_input_line = original
-            elif index >= alias_start:
-                # A literal invocation input; saved rerun values stay requests.
-                setattr(override, _INVOCATION_MARKER, _INVOCATION_OVERRIDE)
+                override.original_input_line = str(original)
+            elif isinstance(original, _TypedOverride):
+                setattr(override, _TYPED_MARKER, True)
         return parsed
 
     @staticmethod
@@ -363,12 +366,12 @@ class ConfigLoaderImpl(ConfigLoader):
             )
 
         override = None
-        literal = False
+        typed = False
         for v in parsed_overrides:
             if is_searchpath_override(v):
+                # The last one wins: a rerun has the typed ones after the saved ones.
                 override = v.value()
-                literal = getattr(v, _INVOCATION_MARKER, None) is _INVOCATION_OVERRIDE
-                break
+                typed = getattr(v, _TYPED_MARKER, None) is True
 
         with _config_load_guard():
             # Resolve config-authored entries (and any resolvers) under the guard.
@@ -404,16 +407,15 @@ class ConfigLoaderImpl(ConfigLoader):
         for sp in searchpath:
             new_csp.append(provider=provider, path=sp)
             element = new_csp.get_path()[-1]
-            if literal and "${" not in sp:
-                # A literal CLI/Compose selection authorizes this invocation only.
-                _declare_source(element, "call")
-                if self._is_valid_source(sp):
-                    call_sources.add(_source_key(sp))
-            elif not literal and sweep_recomposition and self._is_invocation_source(sp):
-                # Sweep jobs recompose the invocation's own literal selections.
-                _declare_source(element, "invocation")
+            if override is None:
+                continue  # A config asks for it.
+            if typed and self._is_valid_source(sp):
+                call_sources.add(_source_key(sp))
+            # A sweep job has the overrides of the invocation as plain text.
+            repeated = sweep_recomposition and self._is_invocation_source(sp)
+            _declare_source(element, _TYPED if typed or repeated else _OVERRIDE)
         new_csp.append("schema", "structured://")
-        _declare_source(new_csp.get_path()[-1], "initializer")
+        _declare_source(new_csp.get_path()[-1], _PYTHON)
         repo.initialize_sources(new_csp)
         repo._call_sources = frozenset(call_sources)
 

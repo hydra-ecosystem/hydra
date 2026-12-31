@@ -3605,13 +3605,26 @@ def _active(field: str) -> Any:
 
 
 def _policy(**fields: Any) -> AuthorizationPolicy:
+    """A policy from short names; a source entry must be a full URI."""
+
+    def uris(value: Any) -> Any:
+        if isinstance(value, authorization._Replace):
+            return authorization.replace(uris(list(value.grants)))
+        if isinstance(value, list):
+            return [f"pkg://{v}" if isinstance(v, str) else v for v in value]
+        return value
+
+    if "allowed_search_path_entries" in fields:
+        fields["allowed_search_path_entries"] = uris(
+            fields["allowed_search_path_entries"]
+        )
     return AuthorizationPolicy(**fields)
 
 
 def _grants(field: str, *names: str) -> tuple[str, ...]:
     """Expected stored grants: source entries are kept as canonical source keys."""
     if field == "allowed_search_path_entries":
-        return tuple(authorization._source_key(name) for name in names)
+        return tuple(f"pkg://{name}" for name in names)
     return names
 
 
@@ -3676,6 +3689,7 @@ def test_authorization_shared_unsafe_value_is_execution_constant() -> None:
         param({"allowed_plugins": [""]}, "nonempty string", id="empty-entry"),
         param({"allowed_search_path_entries": [1]}, "nonempty string", id="non-str"),
         param({"legacy_plugin_discovery": "yes"}, "None or a bool", id="discovery"),
+        param({"authorize_from_overrides": 1}, "None or a bool", id="overrides"),
     ],
 )
 def test_authorization_policy_rejects_invalid_fields(

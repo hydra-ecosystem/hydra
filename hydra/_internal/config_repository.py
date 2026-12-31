@@ -19,7 +19,7 @@ from hydra.errors import ConfigCompositionException
 from hydra.plugins.config_source import ConfigResult, ConfigSource
 
 from ..core.default_element import ConfigDefault, GroupDefault, InputDefault
-from .authorization import _authorize_source, _config_load_guard
+from .authorization import _authorize_sources, _config_load_guard
 from .sources_registry import SourcesRegistry
 
 
@@ -59,11 +59,11 @@ class ConfigRepository(IConfigRepository):
 
     def initialize_sources(self, config_search_path: ConfigSearchPath) -> None:
         self.sources = []
+        # Authorize every URI before revealing or constructing an implementation.
+        _authorize_sources(config_search_path.get_path())
         for search_path in config_search_path.get_path():
             assert search_path.path is not None
             assert search_path.provider is not None
-            # Authorize the URI before revealing or constructing its implementation.
-            _authorize_source(search_path)
             scheme = self._get_scheme(search_path.path)
             source_type = SourcesRegistry.instance().resolve(scheme)
             with _config_load_guard():
@@ -332,7 +332,7 @@ class CachingConfigRepository(IConfigRepository):
         with _config_load_guard():
             self.delegate = copy.deepcopy(delegate)
         self.cache: dict[str, ConfigResult | None] = {}
-        # Literal CLI/Compose source keys this call declared.
+        # Sources of a typed override in this call.
         self._call_sources: frozenset[str] = frozenset()
 
     def get_schema_source(self) -> ConfigSource:
