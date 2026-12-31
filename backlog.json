@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-31",
-  "generated_at": "2026-12-31T10:04:43Z",
+  "generated_at": "2026-12-31T11:13:23Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 57,
@@ -110,10 +110,6 @@
         {
           "number": 3651,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3651"
-        },
-        {
-          "number": 3655,
-          "url": "https://github.com/hydra-ecosystem/hydra/pull/3655"
         }
       ],
       "created": "2026-11-02",
@@ -3063,6 +3059,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-31T11:13:23Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "unlinked #3655"
+    },
+    {
       "ts": "2026-12-30T19:54:48Z",
       "kind": "pr",
       "issue": 3606,
@@ -4707,14 +4711,6 @@
       "issue": 3491,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3491",
       "title": "Harden callback lifecycle guarantees"
-    },
-    {
-      "ts": "2026-10-01T01:52:36Z",
-      "kind": "pr",
-      "issue": 3491,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3491",
-      "title": "Harden callback lifecycle guarantees",
-      "detail": "linked #3492"
     }
   ]
 }
