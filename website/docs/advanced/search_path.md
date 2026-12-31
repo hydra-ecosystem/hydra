@@ -38,6 +38,22 @@ You can inspect the search path and the configurations loaded by Hydra via the `
 $ python my_app.py --info searchpath
 ```
 
+### Links in config folders
+
+Hydra follows symbolic links and Windows junctions in config folders and config
+packages, also when they lead outside the folder.
+
+- A link can make Hydra read a file outside the config folder.
+- Whoever can edit the target of a link can change your config.
+
+Check the links in a folder before you use configs from someone you do not trust.
+Following a link does not add its target to the search path.
+
+A config path itself cannot be absolute or use `..` to leave the config folder.
+Hydra checks the text of the path. It assumes that the file system is trusted and
+that files and links do not change while Hydra reads them. For a package with its own
+Python resource reader, Hydra trusts the reader to return the right data.
+
 ### Choosing initial config sources
 
 The entry point determines the initial application sources:
@@ -53,16 +69,22 @@ The entry point determines the initial application sources:
 See the [Compose API](compose_api.md#initialization-methods) for the
 initializers' signatures and examples. `config_search_path` accepts absolute
 `file://` directories, importable `pkg://` packages, and `caller://` for the
-caller's directory (`caller://conf` for its `conf` subdirectory). `caller://`
-is special syntax for `config_search_path`, not a config-source scheme for
-`hydra.searchpath` or plugins. Unlike those mechanisms, `config_search_path`
+caller's directory (`caller://conf` for its `conf` subdirectory). When the caller of
+`@hydra.main()` is an imported module, `caller://` names its package. `caller://`
+also works in the grants of an
+[authorization policy](authorization.md#config-sources). It is not a config-source
+scheme for `hydra.searchpath` or plugins. Unlike those mechanisms, `config_search_path`
 requires `file://` paths to be absolute. The deprecated
 `initialize_config_search_path()` accepts the same entries.
 
-Trusted code or the command line declares initial sources, `--config-dir` and
-literal `hydra.searchpath` overrides. A `hydra.searchpath` list in a config file only
-requests sources; under a checked
-[authorization policy](authorization.md#config-sources) it needs a grant.
+When the calling code is not in a file, for example in an interactive Python session or
+`python -c`, a relative `config_path` is resolved from the current working directory.
+`caller://` is an error there. A Jupyter notebook counts as a file.
+
+The initial sources need no authorization, because Python code selects them. By default,
+`--config-dir` and `--config-path` also authorize their source. A `hydra.searchpath` list
+in a config or an override only requests sources. Under a checked
+[authorization policy](authorization.md#config-sources), each one needs a grant.
 
 ### Adding sources with `hydra.searchpath`
 

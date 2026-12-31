@@ -1,10 +1,16 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
+import itertools
 import os
+import shlex
+import subprocess  # nosec B404: only quotes an argument for Windows
+import threading
 import warnings
-from collections.abc import Iterable, Iterator
+from collections import namedtuple
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from functools import partial
 from typing import Any, NamedTuple
 
 from hydra.errors import ConfigCompositionException, HydraException
@@ -65,7 +71,7 @@ class _Replace:
 
 def replace(grants: Iterable[str]) -> _Replace:
     """Replace one category's inherited grants instead of adding to them."""
-    if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
+    if isinstance(grants, (str, bytes, Mapping)) or not isinstance(grants, Iterable):
         raise TypeError("replace() expects a sequence of grant strings")
     captured = tuple(grants)
     for grant in captured:
@@ -91,74 +97,136 @@ def _check_legacy_supported(field: str) -> None:
         )
 
 
-def _normalize_field(field: str, value: Any) -> Any:
+class _DefaultGrants:
+    """A private grant that stands for everything a category allows by default.
+
+    It is an ordinary element of a grant tuple. It enters a tuple only with the release
+    default and when a list follows LEGACY. A policy never holds one, so replace() drops
+    it and a user cannot write it.
+    """
+
+    __slots__ = ("name", "expand")
+
+    def __init__(self, name: str, expand: Callable[[], tuple[str, ...]]) -> None:
+        self.name = name
+        self.expand = expand
+
+    def __repr__(self) -> str:
+        return self.name
+
+    def __reduce__(self) -> str:
+        return self.name
+
+
+def _official_plugins() -> tuple[str, ...]:
+    """Selectors of the installed official plugins, as plugin discovery found them."""
+    from hydra._internal.installed_plugins import installed_plugins, official_plugins
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    plugins = Singleton._instances.get(Plugins)
+    if isinstance(plugins, Plugins) and plugins._official is not None:
+        return plugins._official
+    return official_plugins(installed_plugins())
+
+
+_OFFICIAL_PLUGINS = _DefaultGrants("_OFFICIAL_PLUGINS", _official_plugins)
+
+
+def _plain_grant(field: str, entry: Any) -> str:
+    if type(entry) is not str or entry == "":
+        raise TypeError(f"Invalid {field} entry {entry!r}: expected a nonempty string")
+    return entry
+
+
+def _source_grant(field: str, entry: Any) -> str:
+    # Canonical keys anchored at capture; malformed grants fail here.
+    from hydra._internal.utils import (
+        detect_calling_file_of_policy,
+        resolve_config_source,
+    )
+
+    name = f"{field} entry {_shown(_plain_grant(field, entry))}"
+    relative = entry.startswith("caller://")
+    calling_file = detect_calling_file_of_policy() if relative else None
+    return _source_key(resolve_config_source(name, entry, calling_file, None))
+
+
+def _execution_grant(field: str, entry: Any) -> str:
+    from hydra._internal.execution_policy import _validate_execution_whitelist_pattern
+
+    return _validate_execution_whitelist_pattern(entry)
+
+
+class _GrantField(NamedTuple):
+    # Checks one entry of a list and returns its canonical form.
+    normalize: Callable[[str, Any], str]
+    default_grants: tuple[_DefaultGrants, ...] = ()
+    # Whether a plain string is accepted as a list of one entry.
+    accepts_string: bool = False
+
+
+# The only list of the grant fields. Every other place loops over it.
+_GRANT_FIELDS: dict[str, _GrantField] = {
+    "allowed_search_path_entries": _GrantField(_source_grant),
+    "allowed_plugins": _GrantField(_plain_grant, (_OFFICIAL_PLUGINS,)),
+    "execution_whitelist": _GrantField(_execution_grant, accepts_string=True),
+}
+# Settings are None (inherit), True or False.
+_SETTINGS = ("legacy_plugin_discovery", "authorize_from_overrides")
+_POLICY_FIELDS = (*_GRANT_FIELDS, *_SETTINGS)
+
+
+def _is_unchecked(value: Any) -> bool:
+    return value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+
+
+def _normalize_field(name: str, value: Any) -> Any:
     """Return None (inherit), LEGACY, the unsafe value, a replacement, or grants."""
     if value is None or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
         return value
     if value is LEGACY:
-        _check_legacy_supported(field)
+        _check_legacy_supported(name)
         return value
-    if field == "execution_whitelist":
-        from hydra._internal.execution_policy import (
-            _validate_execution_whitelist_pattern,
-        )
-
-        if isinstance(value, _Replace):
-            return _Replace(
-                tuple(_validate_execution_whitelist_pattern(p) for p in value.grants)
-            )
-        if isinstance(value, str):
-            return (_validate_execution_whitelist_pattern(value),)
-        if not isinstance(value, Iterable):
-            raise TypeError(f"Invalid {field}: expected a string or sequence")
-        return tuple(_validate_execution_whitelist_pattern(p) for p in value)
-    grants = value.grants if isinstance(value, _Replace) else value
-    if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
-        raise TypeError(f"Invalid {field}: expected a sequence of strings")
-    captured = tuple(grants)
-    for grant in captured:
-        if type(grant) is not str or grant == "":
-            raise TypeError(
-                f"Invalid {field} entry {grant!r}: expected a nonempty string"
-            )
-    if field == "allowed_search_path_entries":
-        # Canonical keys anchored at capture; malformed grants fail here.
-        captured = tuple(_source_key(grant) for grant in captured)
-    return _Replace(captured) if isinstance(value, _Replace) else captured
+    field = _GRANT_FIELDS[name]
+    entries = value.grants if isinstance(value, _Replace) else value
+    if field.accepts_string and isinstance(entries, str):
+        entries = (entries,)
+    if isinstance(entries, (str, bytes, Mapping)) or not isinstance(entries, Iterable):
+        raise TypeError(f"Invalid {name}: expected a sequence of strings")
+    grants = tuple(field.normalize(name, entry) for entry in entries)
+    return _Replace(grants) if isinstance(value, _Replace) else grants
 
 
-def _combine(inherited: Any, value: Any) -> Any:
+def _combine(name: str, inherited: Any, value: Any) -> Any:
     if value is None:
         return inherited
-    if value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+    if _is_unchecked(value):
         return value
     if isinstance(value, _Replace):
         return value.grants
     if inherited is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
         return inherited
     if inherited is LEGACY:
-        return value
+        inherited = _GRANT_FIELDS[name].default_grants
     return tuple(dict.fromkeys(inherited + value))
 
 
-class _EffectivePolicy(NamedTuple):
-    allowed_search_path_entries: Any
-    plugins: Any
-    execution_whitelist: Any
-    legacy_plugin_discovery: bool | None
-    # Trusted Plugins.register() class grants; a plugins replace() clears them.
-    registered_plugins: tuple[Any, ...] = ()
+# What one policy changes. None inherits.
+_Delta = namedtuple("_Delta", (*_POLICY_FIELDS,))
+# The combined policy. registered_plugins holds the classes that trusted code passed to
+# Plugins.register(); replace() of allowed_plugins clears them.
+_EffectivePolicy = namedtuple(
+    "_EffectivePolicy", (*_POLICY_FIELDS, "registered_plugins"), defaults=[()]
+)
 
 
-class _Delta(NamedTuple):
-    allowed_search_path_entries: Any = None
-    plugins: Any = None
-    execution_whitelist: Any = None
-    legacy_plugin_discovery: bool | None = None
+def _delta(**values: Any) -> _Delta:
+    return _Delta(**{**dict.fromkeys(_POLICY_FIELDS), **values})
 
 
 class _ActivationId:
-    """Payload-free identity of one activation."""
+    """Payload-free identity of one activation or session."""
 
     __slots__ = ()
 
@@ -167,66 +235,65 @@ class _Frame(NamedTuple):
     """Immutable frame value; replace it in the ContextVar to change its payload."""
 
     identity: _ActivationId
-    delta: _Delta
+    # The object whose ``with`` block this frame is.
+    owner: "_Activation"
+    delta: Any
     registrations: tuple[Any, ...] = ()
-    # Only policy scopes receive trusted registrations; execution-only adapters don't.
-    receives_registrations: bool = False
 
 
+# The ``with policy:`` blocks active in this context, outermost first.
 _AUTHORIZATION_FRAMES: ContextVar[tuple[_Frame, ...]] = ContextVar(
     "hydra_authorization_frames", default=()
 )
-_CONFIG_LOAD_GUARD: ContextVar[int] = ContextVar("hydra_config_load_guard", default=0)
+# None outside config loading, else whether making a grant is refused or only warns.
+_CONFIG_LOAD_GUARD: ContextVar[bool | None] = ContextVar(
+    "hydra_config_load_guard", default=None
+)
+# Open sessions of the whole process, oldest first. The last one is current. Threads that
+# an application starts do not copy the context, so sessions cannot live in one.
+_SESSIONS: list["_Session"] = []
+_SESSION_NUMBERS = itertools.count()
+# Makes checking for an overlapping worker job and opening its session one step.
+_WORKER_SESSIONS = threading.Lock()
+# Identities of the open sessions that this context, or one it was copied from, created.
+_NATIVE_SESSIONS: ContextVar[tuple[_ActivationId, ...]] = ContextVar(
+    "hydra_native_sessions", default=()
+)
 
 
-def _default_policy() -> _EffectivePolicy:
-    default: Any = () if _release_rejects_legacy() else LEGACY
-    return _EffectivePolicy(default, default, default, None)
-
-
-def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
-    discovery = delta.legacy_plugin_discovery
+def _default_policy() -> Any:
+    checked = _release_rejects_legacy()
     return _EffectivePolicy(
-        allowed_search_path_entries=_combine(
-            policy.allowed_search_path_entries, delta.allowed_search_path_entries
-        ),
-        plugins=_combine(policy.plugins, delta.plugins),
-        execution_whitelist=_combine(
-            policy.execution_whitelist, delta.execution_whitelist
-        ),
-        legacy_plugin_discovery=(
-            policy.legacy_plugin_discovery if discovery is None else discovery
-        ),
-        registered_plugins=(
-            () if isinstance(delta.plugins, _Replace) else policy.registered_plugins
-        ),
+        **{
+            name: field.default_grants if checked else LEGACY
+            for name, field in _GRANT_FIELDS.items()
+        },
+        **dict.fromkeys(_SETTINGS),
     )
 
 
-class _Session(NamedTuple):
-    """Policy an initializer captured, and what it already accounts for."""
+def _apply(policy: Any, frames: Iterable[_Frame]) -> Any:
+    """Combine a policy with the frames that surround the caller, outermost first."""
+    for _, _, delta, registrations in frames:
+        values = {
+            name: _combine(name, getattr(policy, name), getattr(delta, name))
+            for name in _GRANT_FIELDS
+        }
+        for name in _SETTINGS:
+            setting = getattr(delta, name)
+            values[name] = getattr(policy, name) if setting is None else setting
+        replaced = isinstance(delta.allowed_plugins, _Replace)
+        registered = () if replaced else policy.registered_plugins
+        policy = _EffectivePolicy(
+            **values, registered_plugins=registered + registrations
+        )
+    return policy
 
-    policy: _EffectivePolicy
-    consumed: frozenset[_ActivationId]
-    # Number of baseline grants resolved into the policy; later ones add to it.
-    baseline: int
 
-
-# The policy of the job a launcher worker runs. Unlike a context variable, threads
-# that the job starts can see it, and restoring or clearing GlobalHydra keeps it.
-_worker_session: _Session | None = None
-
-
-def _current_session() -> _Session | None:
-    """The session of GlobalHydra, else that of the launcher job, if any."""
-    from hydra.core.global_hydra import GlobalHydra
-    from hydra.core.singleton import Singleton
-
-    global_hydra = Singleton._instances.get(GlobalHydra)
-    frame = getattr(global_hydra, "_initialization_frame", None)
-    if isinstance(frame, _InitializationFrame):
-        return frame.session
-    return _worker_session
+def _current_session() -> "_Session | None":
+    # A slice, because another thread may close the last session at any time.
+    current = _SESSIONS[-1:]
+    return current[0] if current else None
 
 
 def _baseline_grants() -> tuple[Any, ...]:
@@ -238,76 +305,72 @@ def _baseline_grants() -> tuple[Any, ...]:
     return tuple(plugins._baseline_grants) if isinstance(plugins, Plugins) else ()
 
 
-def _effective_policy(registered: tuple[Any, ...] = ()) -> _EffectivePolicy:
+def _effective_policy(registered: tuple[Any, ...] = ()) -> Any:
     """Passive read of the policy active in this context.
 
-    ``registered`` holds application baseline grants that apply beneath every frame.
-    An initialization session supplies the base; the frames and baseline grants it
-    captured are already resolved in it and never apply again.
+    ``registered`` holds application baseline grants. They apply beneath every frame.
+    A session already includes them, and the frames that were active when it started.
     """
-    return _resolve_policy(registered, _current_session())
-
-
-def _resolve_policy(
-    registered: tuple[Any, ...], session: _Session | None
-) -> _EffectivePolicy:
-    if session is None:
-        policy = _default_policy()._replace(registered_plugins=registered)
-        consumed: frozenset[_ActivationId] = frozenset()
-    else:
-        policy = session.policy._replace(
-            registered_plugins=session.policy.registered_plugins
-            + registered[session.baseline :]
-        )
-        consumed = session.consumed
-    for frame in _AUTHORIZATION_FRAMES.get():
-        if frame.identity in consumed:
-            continue
-        policy = _apply(policy, frame.delta)
-        if frame.registrations:
-            policy = policy._replace(
-                registered_plugins=policy.registered_plugins + frame.registrations
-            )
-    return policy
-
-
-def _grant_in_active_frame(clazz: Any) -> bool:
-    """Grant a trusted registration to the innermost active policy scope, if any.
-
-    Scopes that an initialization session consumed are skipped: the session itself
-    receives the registration through the baseline that closing it restores.
-    """
+    frames = _AUTHORIZATION_FRAMES.get()
     session = _current_session()
-    consumed = session.consumed if session is not None else frozenset()
+    if session is None:
+        return _apply(_default_policy()._replace(registered_plugins=registered), frames)
+    base = session.policy._replace(
+        registered_plugins=session.policy.registered_plugins + session.registrations
+    )
+    policy = _apply(base, [f for f in frames if f.identity not in session.consumed])
+    if session.identity in _NATIVE_SESSIONS.get():
+        return policy
+    # Another context opened this session. Where the session does not check a category,
+    # it must not switch off a check that this context turned on: this context's own
+    # frames decide alone, if any of them mentions the category.
+    own = _apply(_default_policy(), frames)
+    return policy._replace(
+        **{
+            name: getattr(own, name)
+            for name in _GRANT_FIELDS
+            if _is_unchecked(getattr(session.policy, name))
+            and any(getattr(frame.delta, name) is not None for frame in frames)
+        }
+    )
+
+
+def _grant_registration(clazz: Any) -> bool:
+    """Grant a trusted registration to the innermost policy scope, else the session."""
+    session = _current_session()
     frames = _AUTHORIZATION_FRAMES.get()
     for index in reversed(range(len(frames))):
         frame = frames[index]
-        if frame.receives_registrations and frame.identity not in consumed:
+        if session is not None and frame.identity in session.consumed:
+            continue
+        if frame.owner._receives_registrations:
             if not any(c is clazz for c in frame.registrations):
                 frame = frame._replace(registrations=(*frame.registrations, clazz))
-                # The frame's entry token still restores the state before it.
                 _AUTHORIZATION_FRAMES.set(
                     (*frames[:index], frame, *frames[index + 1 :])
                 )
             return True
-    return False
-
-
-def _registration_scopes() -> tuple[Any, ...]:
-    """Identify the session and policy scopes that can receive a registration."""
-    session = _current_session()
-    frames = _AUTHORIZATION_FRAMES.get()
-    return (
-        # By identity: a nested session may hold an equal policy.
-        None if session is None else id(session),
-        *(frame.identity for frame in frames if frame.receives_registrations),
-    )
+    if session is None:
+        return False
+    if not any(c is clazz for c in _effective_policy().registered_plugins):
+        session.registrations += (clazz,)
+    return True
 
 
 @contextmanager
 def _config_load_guard() -> Iterator[None]:
-    """Mark Hydra-controlled config loading; grant-making entry is rejected."""
-    token = _CONFIG_LOAD_GUARD.set(_CONFIG_LOAD_GUARD.get() + 1)
+    """Refuse grants from code that runs because Hydra loads configuration.
+
+    When every category is LEGACY, making a grant only warns.
+
+    This is a tripwire, not a boundary. It belongs to its context, so a thread, or code
+    that runs after loading ends, passes it.
+    """
+    refuse = _CONFIG_LOAD_GUARD.get()
+    if not refuse:
+        policy = _effective_policy()
+        refuse = any(getattr(policy, name) is not LEGACY for name in _GRANT_FIELDS)
+    token = _CONFIG_LOAD_GUARD.set(refuse)
     try:
         yield
     finally:
@@ -321,27 +384,43 @@ class AuthorizationLegacyWarning(FutureWarning):
     """A LEGACY authorization category allowed something a checked policy refuses."""
 
 
-_LEGACY_WARNED: set[str] = set()
+# LEGACY warnings shown outside any session. A session has its own set.
+_WARNED: set[str] = set()
 
 
-def _start_invocation() -> None:
-    """Begin a new invocation: LEGACY warnings may be shown again once."""
-    _LEGACY_WARNED.clear()
+def _warned() -> set[str]:
+    """What LEGACY warnings must not repeat. An invocation shows each one once."""
+    session = _current_session()
+    return _WARNED if session is None else session.warned
 
 
-def _warn_legacy(field: str, request: str) -> None:
-    if field in _LEGACY_WARNED:
+def _warn_once(keys: Iterable[str], message: str, stacklevel: int) -> None:
+    """Warn unless the session already warned about every one of the keys."""
+    warned = _warned()
+    if warned.issuperset(keys):
         return
-    warnings.warn(
+    warnings.warn(message, AuthorizationLegacyWarning, stacklevel=stacklevel + 1)
+    # Only now: a filter that turns the warning into an error must raise every time.
+    warned.update(keys)
+
+
+def _warn_legacy(field: str, request: str, note: str = "") -> None:
+    _warn_once(
+        [field],
         f"Hydra authorization LEGACY: {request} is allowed only because {field} "
         "is LEGACY. Hydra 1.5 refuses "
         f"it unless trusted code grants it with AuthorizationPolicy({field}=[...]). "
-        f"See {_GUIDE}",
-        AuthorizationLegacyWarning,
+        f"{note + ' ' if note else ''}See {_GUIDE}",
         stacklevel=3,
     )
-    # Only now: a filter that turns the warning into an error must raise every time.
-    _LEGACY_WARNED.add(field)
+
+
+def _checks_off_announced() -> bool:
+    """Whether this run already warned that every check is off."""
+    session = _current_session()
+    return (session is not None and session.checks_off_announced) or any(
+        frame.owner._announces_checks_off for frame in _AUTHORIZATION_FRAMES.get()
+    )
 
 
 def _policy_scope(authorization: Any) -> Any:
@@ -357,47 +436,59 @@ def _policy_scope(authorization: Any) -> Any:
 
 
 def _reject_in_config_load(action: str) -> None:
-    if _CONFIG_LOAD_GUARD.get():
+    refuse = _CONFIG_LOAD_GUARD.get()
+    if refuse is None:
+        return
+    remedy = "Configure authorization from trusted Python code before composing."
+    if refuse:
         raise HydraException(
-            f"Cannot {action} while Hydra is loading configuration. Configure "
-            "authorization from trusted Python code before composing."
+            f"Cannot {action} while Hydra is loading configuration. {remedy}"
         )
-
-
-# Entry tokens of the active policies in this context, with their owners. One
-# variable for all policies: a context keeps every variable ever set in it.
-_ACTIVATION_TOKENS: ContextVar[tuple[tuple[Any, Any], ...]] = ContextVar(
-    "hydra_authorization_tokens", default=()
-)
+    _warn_once(
+        [action],
+        f"Hydra authorization LEGACY: code that Hydra ran while loading configuration "
+        f"can {action} only because every category is LEGACY. Hydra 1.5 refuses it. "
+        f"{remedy} See {_GUIDE}",
+        stacklevel=3,
+    )
 
 
 class _Activation:
-    """Push one frame per entry; tokens are per-context, so reuse and nesting work."""
+    """Push one frame per entry, so one object can be reused and nested."""
 
     _receives_registrations = False
+    _announces_checks_off = False
 
-    def __init__(self, delta: _Delta) -> None:
+    def __init__(self, delta: Any) -> None:
         self._delta = delta
 
     def __enter__(self) -> Any:
         _reject_in_config_load("activate an authorization policy")
-        frames = _AUTHORIZATION_FRAMES.get()
-        frame = _Frame(_ActivationId(), self._delta, (), self._receives_registrations)
-        token = _AUTHORIZATION_FRAMES.set((*frames, frame))
-        _ACTIVATION_TOKENS.set((*_ACTIVATION_TOKENS.get(), (self, token)))
+        if self._announces_checks_off and not _checks_off_announced():
+            warnings.warn(
+                "Hydra's authorization checks are off. Configs can run any code. "
+                "Use this only with configs you trust.",
+                UserWarning,
+                stacklevel=2,
+            )
+            session = _current_session()
+            if session is not None:
+                session.checks_off_announced = True
+        frame = _Frame(_ActivationId(), self, self._delta)
+        _AUTHORIZATION_FRAMES.set((*_AUTHORIZATION_FRAMES.get(), frame))
         return self
 
     def __exit__(self, *args: Any) -> None:
-        entries = _ACTIVATION_TOKENS.get()
-        index = max(i for i, (owner, _) in enumerate(entries) if owner is self)
-        current = {frame.identity: frame for frame in _AUTHORIZATION_FRAMES.get()}
-        _AUTHORIZATION_FRAMES.reset(entries[index][1])
-        _ACTIVATION_TOKENS.set(entries[:index] + entries[index + 1 :])
-        # Keep payloads that still-active outer frames received while this one was open.
-        restored = _AUTHORIZATION_FRAMES.get()
-        updated = tuple(current.get(frame.identity, frame) for frame in restored)
-        if updated != restored:
-            _AUTHORIZATION_FRAMES.set(updated)
+        """Remove this object's innermost frame, also when other frames are inside it."""
+        if _CONFIG_LOAD_GUARD.get():  # Otherwise entering it was the warning.
+            _reject_in_config_load("leave an authorization policy")
+        frames = _AUTHORIZATION_FRAMES.get()
+        entered = [frame for frame in frames if frame.owner is self]
+        if not entered:
+            raise RuntimeError(
+                "Cannot leave an authorization policy that is not active in this context"
+            )
+        _AUTHORIZATION_FRAMES.set(tuple(f for f in frames if f is not entered[-1]))
 
 
 class AuthorizationPolicy(_Activation):
@@ -409,28 +500,75 @@ class AuthorizationPolicy(_Activation):
         self,
         *,
         allowed_search_path_entries: Any = None,
-        plugins: Any = None,
+        allowed_plugins: Any = None,
         execution_whitelist: Any = None,
         legacy_plugin_discovery: bool | None = None,
+        authorize_from_overrides: bool | None = None,
     ) -> None:
+        # Spelled out for editors and type checkers; a test compares it with the table.
+        values = {
+            "allowed_search_path_entries": allowed_search_path_entries,
+            "allowed_plugins": allowed_plugins,
+            "execution_whitelist": execution_whitelist,
+            "legacy_plugin_discovery": legacy_plugin_discovery,
+            "authorize_from_overrides": authorize_from_overrides,
+        }
+        for name in _SETTINGS:
+            setting = values[name]
+            if setting is not None and type(setting) is not bool:
+                raise TypeError(f"{name} must be None or a bool")
+        grants = {name: _normalize_field(name, values[name]) for name in _GRANT_FIELDS}
+        plugins = grants["allowed_plugins"]
         if (
-            legacy_plugin_discovery is not None
-            and type(legacy_plugin_discovery) is not bool
+            legacy_plugin_discovery
+            and plugins is not None
+            and not _is_unchecked(plugins)
         ):
-            raise TypeError("legacy_plugin_discovery must be None or a bool")
-        super().__init__(
-            _Delta(
-                _normalize_field(
-                    "allowed_search_path_entries", allowed_search_path_entries
-                ),
-                _normalize_field("plugins", plugins),
-                _normalize_field("execution_whitelist", execution_whitelist),
-                legacy_plugin_discovery,
+            raise HydraException(
+                "legacy_plugin_discovery=True requires allowed_plugins=LEGACY or "
+                "UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
             )
+        super().__init__(_delta(**{**values, **grants}))
+
+    def __init_subclass__(cls) -> None:
+        raise TypeError("AuthorizationPolicy cannot be subclassed")
+
+    @staticmethod
+    def strict() -> "AuthorizationPolicy":
+        """
+        Turn on every authorization check of this Hydra release.
+
+        A request that is not allowed is an error. This includes checks that this release
+        introduces as a warning.
+
+        Strict does not mean that nothing is allowed:
+
+        - Hydra's official plugins stay allowed.
+        - Callers can add grants. Lists from surrounding and inner policies combine with
+          this policy.
+        - A surrounding UNSAFE_DISABLE_AUTHORIZATION_CHECKS value stays in effect.
+
+        For the full lockdown, pass ``replace([])`` in every field instead.
+        """
+        grants: dict[str, Any] = {name: [] for name in _GRANT_FIELDS}
+        return AuthorizationPolicy(**grants)
+
+    @staticmethod
+    def unsafe_disable_all_checks() -> "AuthorizationPolicy":
+        """
+        Turn off every authorization check. A config can then run any code as you.
+
+        Use this only with configs you trust. It warns once per run.
+        """
+        unsafe: dict[str, Any] = dict.fromkeys(
+            _GRANT_FIELDS, UNSAFE_DISABLE_AUTHORIZATION_CHECKS
         )
+        policy = AuthorizationPolicy(**unsafe, legacy_plugin_discovery=True)
+        policy._announces_checks_off = True
+        return policy
 
     def __reduce__(self) -> Any:
-        return (_policy_from_delta, (self._delta,))
+        return (_policy_from_delta, (self._delta, self._announces_checks_off))
 
     def __repr__(self) -> str:
         fields = ", ".join(
@@ -441,133 +579,282 @@ class AuthorizationPolicy(_Activation):
         return f"AuthorizationPolicy({fields})"
 
 
-def _policy_from_delta(delta: _Delta) -> AuthorizationPolicy:
-    """Rebuild a copied or unpickled policy; activation tokens never travel."""
+def _policy_from_delta(delta: Any, announces_checks_off: bool) -> AuthorizationPolicy:
+    """Rebuild a copied or unpickled policy without normalizing its grants again."""
     policy = AuthorizationPolicy.__new__(AuthorizationPolicy)
     _Activation.__init__(policy, delta)
+    policy._announces_checks_off = announces_checks_off
     return policy
+
+
+def _shown(value: Any) -> str:
+    """Text from a config for a message: escaped, and at most 200 characters long."""
+    text = repr(value)
+    return text if len(text) <= 200 else f"{text[:197]}..."
 
 
 def _source_key(path: str) -> str:
     """Canonical source URI from its spelling alone; never imports or reads it."""
+    from hydra._internal.config_source_path import file_uri_path
+
+    invalid = ConfigCompositionException(f"Invalid config source {_shown(path)}")
     if "\0" in path:
-        raise ConfigCompositionException(f"Invalid config source {path!r}")
+        raise invalid
     scheme, sep, body = path.partition("://")
     if not sep:
         scheme, body = "file", path
     if scheme == "file":
+        body = file_uri_path(body)
         if (
             os.name == "nt"
             and len(body) > 1
             and body[1] == ":"
             and body[2:3] not in ("\\", "/")
         ):
-            raise ConfigCompositionException(f"Invalid config source {path!r}")
+            raise invalid
         return "file://" + os.path.normcase(os.path.abspath(body))
     if scheme in ("pkg", "structured"):
         module = body.replace("/", ".").rstrip(".") if scheme == "pkg" else body
-        if module and not all(module.split(".")):
-            raise ConfigCompositionException(f"Invalid config source {path!r}")
+        if module and (not all(module.split(".")) or "/" in module or "\\" in module):
+            raise invalid
         return f"{scheme}://{module}"
+    if scheme == "caller":
+        raise ConfigCompositionException(
+            f"Invalid config source {_shown(path)}: only config_search_path and "
+            "AuthorizationPolicy accept caller://"
+        )
     return f"{scheme}://{body}"
 
 
+class _Origin(NamedTuple):
+    """Who asked for a config source."""
+
+    description: str
+    # Whether authorize_from_overrides=False makes it need a grant from Python.
+    from_override: bool = False
+
+
+# Trusted Python code, including authorized search path plugins.
+_FROM_CODE = _Origin("trusted Python code")
+_FROM_CONFIG = _Origin("hydra.searchpath in a config")
+_FROM_OVERRIDE = _Origin("a hydra.searchpath override", from_override=True)
+_FROM_CONFIG_DIR = _Origin("--config-dir", from_override=True)
+_FROM_CONFIG_PATH = _Origin("--config-path", from_override=True)
+
+
 class _Declaration(NamedTuple):
-    """Private trusted-declaration marker attached to a search-path element."""
+    """Private marker attached to a search-path element."""
 
     uri: str
-    kind: str
+    origin: _Origin
+    authorized: bool
 
 
-# Marks an override parsed from the real invocation (CLI or Compose arguments).
-_INVOCATION_OVERRIDE = object()
-_INVOCATION_MARKER = "_hydra_invocation"
+# Marks an override that a person typed or that a caller passed to compose().
+_TYPED_OVERRIDE = object()
+_TYPED_MARKER = "_hydra_typed"
 _DECLARATION = "_hydra_source_declaration"
+# Set while Hydra completes a command line for a shell.
+_COMPLETING: ContextVar[bool] = ContextVar("hydra_completing", default=False)
 
 
-def _declare_source(element: Any, kind: str) -> None:
-    """Record a trusted declaration for the element's current URI (internal use)."""
+def _mark_typed(overrides: Iterable[Any]) -> None:
+    """Mark the overrides that the command line or a compose() call received.
+
+    Call it only at these two places. Text that an alias produced comes from the config,
+    and so does the value of an interpolation, so such an override stays unmarked.
+    """
+    for override in overrides:
+        if override.original_input_line is None and "${" not in override.input_line:
+            setattr(override, _TYPED_MARKER, _TYPED_OVERRIDE)
+
+
+def _approves(override: Any) -> bool:
+    """Whether an override authorizes what it names."""
+    return (
+        getattr(override, _TYPED_MARKER, None) is _TYPED_OVERRIDE
+        and _effective_policy().authorize_from_overrides is True
+    )
+
+
+def _declare_source(element: Any, origin: _Origin, authorized: bool = True) -> None:
+    """Record who asked for the element's current URI, and if that authorizes it."""
     _reject_in_config_load("declare a config source")
     try:
         uri = _source_key(element.path)
     except ConfigCompositionException:
         return  # A malformed spelling stays undeclared; the gate reports it.
-    setattr(element, _DECLARATION, _Declaration(uri, kind))
+    setattr(element, _DECLARATION, _Declaration(uri, origin, authorized))
+
+
+def _declare_command_line_source(element: Any, origin: _Origin) -> None:
+    """Declare the source of a command-line flag, which authorizes it by default."""
+    allowed = _effective_policy().authorize_from_overrides is not False
+    _declare_source(element, origin, authorized=allowed)
 
 
 def _declare_hook_changes(elements: Iterable[Any]) -> None:
     """Declare entries an authorized search-path hook added or changed."""
     _reject_in_config_load("declare a config source")
     for element in elements:
-        if not _is_declared(element):
-            _declare_source(element, "hook")
+        if _declaration(element) is None:
+            _declare_source(element, _FROM_CODE)
 
 
-def _is_declared(element: Any) -> bool:
+def _declaration(element: Any) -> _Declaration | None:
+    """The marker of an element, unless its path changed after the declaration."""
     marker = getattr(element, _DECLARATION, None)
     if type(marker) is not _Declaration:
-        return False
+        return None
     try:
-        return marker.uri == _source_key(element.path)
+        return marker if marker.uri == _source_key(element.path) else None
     except ConfigCompositionException:
-        return False
+        return None
 
 
-def _authorize_source(element: Any) -> None:
-    """Refuse an undeclared source the current policy does not grant."""
-    if _is_declared(element):
-        return
-    granted = _effective_policy().allowed_search_path_entries
-    if granted is LEGACY:
-        _warn_legacy("allowed_search_path_entries", f"Config source '{element.path}'")
-        return
+def _authorize_sources(elements: Iterable[Any]) -> None:
+    """Refuse the sources that nothing authorizes. Call it before using any source."""
+    policy = _effective_policy()
+    granted = policy.allowed_search_path_entries
     if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        for element in elements:
+            # This value turns off authorization, not validity checks.
+            _source_key(element.path)
         return
-    key = _source_key(element.path)
-    if key in granted:
-        if key.startswith("file://"):
-            # A lexical match must name the directory the source really opens.
-            scheme, sep, body = element.path.partition("://")
-            spelled = os.path.realpath(body if sep else element.path)
-            if spelled != os.path.realpath(key[len("file://") :]):
-                raise ConfigCompositionException(
-                    f"Config source '{element.path}' (provider={element.provider}) "
-                    "resolves outside the granted location; spell it without '..' "
-                    "after a symbolic link."
-                )
-        return
-    raise ConfigCompositionException(
-        f"Config source '{element.path}' (provider={element.provider}) is not "
-        "authorized. Declare it from trusted code, select it with a command-line "
-        "or Compose override, or add it to "
-        f"AuthorizationPolicy(allowed_search_path_entries=[...]). See {_GUIDE}"
-    )
+    declared = [(element, _declaration(element)) for element in elements]
+    authorized = {d.uri for _, d in declared if d is not None and d.authorized}
+    # Canonical URI -> origins. A source is listed once.
+    refused: dict[str, set[_Origin]] = {}
+    legacy: dict[str, set[_Origin]] = {}
+    for element, declaration in declared:
+        origin = (
+            _Origin(f"search path provider {_shown(element.provider)}")
+            if declaration is None
+            else declaration.origin
+        )
+        needs_grant = origin.from_override and policy.authorize_from_overrides is False
+        try:
+            uri = _source_key(element.path)
+        except ConfigCompositionException:
+            if granted is not LEGACY or policy.authorize_from_overrides is False:
+                raise
+            uri = element.path
+        if uri in authorized or (granted is not LEGACY and uri in granted):
+            continue
+        found = legacy if granted is LEGACY and not needs_grant else refused
+        found.setdefault(uri, set()).add(origin)
+    if refused:
+        raise ConfigCompositionException(
+            "Hydra refuses every config source that is not authorized:"
+            + _source_advice(refused, policy.authorize_from_overrides)
+        )
+    if legacy:
+        _warn_once(
+            legacy,
+            "Hydra authorization LEGACY: allowed_search_path_entries is LEGACY, so Hydra "
+            "allows these config sources. Hydra 1.5 refuses them:"
+            + _source_advice(legacy, policy.authorize_from_overrides),
+            stacklevel=2,
+        )
+
+
+def _source_advice(sources: dict[str, set[_Origin]], from_overrides: Any) -> str:
+    """List sources and say how a person who trusts them can authorize them."""
+    lines = [
+        f"  {_shown(uri)} (from {', '.join(sorted(o.description for o in origins))})"
+        for uri, origins in sources.items()
+    ]
+    grants = ", ".join(_shown(uri) for uri in sources)
+    lines += [
+        "Authorize only sources that you trust. In Python, pass:",
+        f"  AuthorizationPolicy(allowed_search_path_entries=[{grants}])",
+    ]
+    if from_overrides is not False:
+        folders = [uri[7:] for uri in sources if uri.startswith("file://")]
+        quoted = (
+            [subprocess.list2cmdline([folder]) for folder in folders]
+            if os.name == "nt"
+            else [shlex.quote(folder) for folder in folders]
+        )
+        # Text that _shown() would change cannot be copied to a shell.
+        flags = [
+            f"  --config-dir={argument}"
+            for folder, argument in zip(folders, quoted)
+            if folder.isprintable() and len(folder) <= 200
+        ]
+        if flags:
+            lines += ["On the command line, you can authorize one folder with:", *flags]
+        if any(_FROM_OVERRIDE in origins for origins in sources.values()):
+            lines.append(
+                "With AuthorizationPolicy(authorize_from_overrides=True), overrides from "
+                "the command line or a compose() call authorize the sources they name."
+            )
+    return "\n".join(["", *lines, f"See {_GUIDE}"])
+
+
+def _describe_policy() -> list[str]:
+    """Show each policy field with its state, its grants and where they come from."""
+    policy = _effective_policy(_baseline_grants())
+    session = _current_session()
+    command_line = _delta() if session is None else session.command_line
+    lines = []
+    for name in _GRANT_FIELDS:
+        value = getattr(policy, name)
+        flags = getattr(command_line, name) or ()
+        if value is LEGACY:
+            lines.append(f"{name}: LEGACY (a request without a grant only warns)")
+        elif value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+            lines.append(f"{name}: {value!r} (every request is allowed)")
+        else:
+            lines.append(f"{name}: checked (a request without a grant is an error)")
+        origins: dict[str, str] = {}
+        for grant in () if _is_unchecked(value) else value:
+            if isinstance(grant, _DefaultGrants):
+                origins.update(dict.fromkeys(grant.expand(), "default"))
+            else:
+                origins.setdefault(grant, "policy")
+        origins.update(dict.fromkeys(flags, "command line"))
+        lines += [f"    {_shown(grant)} ({origins[grant]})" for grant in origins]
+        if not origins and not _is_unchecked(value):
+            lines.append("    no grants")
+    for name in _SETTINGS:
+        setting = getattr(policy, name)
+        lines.append(f"{name}: {'None (not set)' if setting is None else setting}")
+    return lines
 
 
 class _AuthorizationBootstrap(NamedTuple):
     """Trusted policy a launcher carries to its workers, separate from job config."""
 
-    policy: _EffectivePolicy
+    policy: Any
     # Selector -> class resolved in the parent; None means the worker discovers.
     selection: tuple[tuple[str, Any], ...] | None
+    # Warnings that the run already showed; a job does not repeat them.
+    warned: frozenset[str]
+    checks_off_announced: bool
 
 
-def _bootstrap_required(policy: _EffectivePolicy) -> bool:
-    """Only an all-LEGACY policy with namespace scanning allowed keeps the old contract."""
-    return policy.legacy_plugin_discovery is False or any(
-        value is not LEGACY
-        for value in (
-            policy.allowed_search_path_entries,
-            policy.plugins,
-            policy.execution_whitelist,
-        )
+def _bootstrap_required(policy: Any) -> bool:
+    """Only a policy that checks nothing and forbids nothing keeps the old contract."""
+    return any(getattr(policy, name) is not LEGACY for name in _GRANT_FIELDS) or any(
+        getattr(policy, name) is False for name in _SETTINGS
     )
 
 
-def _replacing(value: Any) -> Any:
-    if value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
-        return value
-    return _Replace(value)
+def _expand(grants: Any) -> Any:
+    """Replace each default token by the grants that it stands for."""
+    if _is_unchecked(grants):
+        return grants
+    expanded = ((g.expand() if isinstance(g, _DefaultGrants) else (g,)) for g in grants)
+    return tuple(dict.fromkeys(itertools.chain.from_iterable(expanded)))
+
+
+def _worker_policy() -> Any:
+    """The active policy as a worker gets it: a worker does not expand defaults."""
+    policy = _effective_policy(_baseline_grants())
+    return policy._replace(
+        **{name: _expand(getattr(policy, name)) for name in _GRANT_FIELDS}
+    )
 
 
 @contextmanager
@@ -581,46 +868,65 @@ def authorization_worker_context(bootstrap: Any) -> Iterator[None]:
     """
     from omegaconf.basecontainer import BaseContainer
 
+    from hydra.core.plugins import Plugins
     from hydra.core.singleton import Singleton
 
-    global _worker_session
+    _reject_in_config_load("start a launcher job")
+    frames = _AUTHORIZATION_FRAMES.get()
     instances, resolvers = Singleton._instances, BaseContainer._resolvers
-    outer_session, token = _worker_session, None
-    if bootstrap is not None:
-        policy = bootstrap.policy
-        delta = _Delta(
-            _replacing(policy.allowed_search_path_entries),
-            _replacing(policy.plugins),
-            _replacing(policy.execution_whitelist),
-            policy.legacy_plugin_discovery,
-        )
-        frame = _Frame(_ActivationId(), delta, policy.registered_plugins, True)
-        token = _AUTHORIZATION_FRAMES.set((*_AUTHORIZATION_FRAMES.get(), frame))
-        _worker_session = _Session(policy, frozenset(), len(_baseline_grants()))
+
+    def restore() -> None:
+        Singleton._instances, BaseContainer._resolvers = instances, resolvers
+
+    if bootstrap is None:
+        bootstrap = Plugins._worker_bootstrap()
+    with _WORKER_SESSIONS:
+        native = _NATIVE_SESSIONS.get()
+        if any(
+            other.identity not in native and other.pid == os.getpid()
+            for other in _SESSIONS[:]
+        ):
+            raise HydraException(
+                "A job cannot start while another thread of the process has an open "
+                "Hydra session. Run jobs in separate processes or one after the other."
+            )
+        warned = _warned()
+        warned.update(bootstrap.warned)
+        session = _Session(bootstrap.policy, warned, restore)
+    session.checks_off_announced = bootstrap.checks_off_announced
     try:
         yield
     finally:
-        if token is not None:
-            _AUTHORIZATION_FRAMES.reset(token)
-        _worker_session = outer_session
-        Singleton._instances, BaseContainer._resolvers = instances, resolvers
+        session.close()
+        _AUTHORIZATION_FRAMES.set(frames)
 
 
-def _check_restored_bootstrap(bootstrap: Any) -> None:
-    """Refuse a restricted singleton snapshot whose policy is not installed."""
+def _classes_by_name(classes: Iterable[Any]) -> dict[tuple[str, str], Any]:
+    """Index classes for a comparison between two processes.
+
+    Identity does not work: a class from the main script can reach a worker twice, as two
+    copies. A multiprocessing worker also imports that script under another name.
+    """
+    return {
+        (c.__module__.replace("__mp_main__", "__main__"), c.__qualname__): c
+        for c in classes
+    }
+
+
+def _require_worker_policy(bootstrap: Any, action: str) -> None:
+    """Refuse an action that needs the parent's policy when it is not installed."""
     if bootstrap is None or not _bootstrap_required(bootstrap.policy):
         return
-    # Restoring drops any session, so only active scopes and baseline grants count.
-    active, expected = _resolve_policy(_baseline_grants(), None), bootstrap.policy
-    # In-process workers see outer-scope registrations twice; compare them as sets.
-    if active._replace(registered_plugins=()) != expected._replace(
-        registered_plugins=()
-    ) or {id(c) for c in active.registered_plugins} != {
-        id(c) for c in expected.registered_plugins
-    }:
+    active, expected = _worker_policy(), bootstrap.policy
+    registered = _classes_by_name(active.registered_plugins).keys()
+    if (
+        active._replace(registered_plugins=())
+        != expected._replace(registered_plugins=())
+        or not _classes_by_name(expected.registered_plugins).keys() <= registered
+    ):
         raise HydraException(
-            "Restoring Hydra state for a restricted authorization policy requires "
-            "the launcher to enter authorization_worker_context() first"
+            f"{action} for a restricted authorization policy requires the launcher to "
+            "enter authorization_worker_context() first"
         )
 
 
@@ -637,10 +943,7 @@ def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]
         state: dict[str, Any] = {}
         if instance is not None:
             if isinstance(instance, GlobalHydra):
-                state = {
-                    "hydra": instance.hydra,
-                    "_initialization_frame": instance._initialization_frame,
-                }
+                state = {"hydra": instance.hydra}
             elif isinstance(instance, Plugins):
                 state = {
                     "plugin_type_to_subclass_list": {
@@ -653,6 +956,8 @@ def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]
                     "_explicit_plugins": list(instance._explicit_plugins),
                     "_baseline_grants": list(instance._baseline_grants),
                     "_selection": dict(instance._selection),
+                    "_official": instance._official,
+                    "_ungranted": instance._ungranted,
                 }
             elif isinstance(instance, SourcesRegistry):
                 state = {"types": dict(instance.types)}
@@ -671,64 +976,129 @@ def _restore_singletons(snapshots: list[tuple[type, Any, dict[str, Any]]]) -> No
             Singleton._instances[kind] = instance
 
 
-class _InitializationFrame:
-    """Restore Hydra-owned registry state without copying application objects.
+class _Session:
+    """A policy that applies to every thread of the process while the session is open.
 
-    hydra.main() passes closes_on_clear=False: a task that clears GlobalHydra must
-    not end the invocation's session or its plugins while other jobs still run.
+    An initializer, hydra.main() and each job of a launcher worker open one.
     """
 
-    def __init__(self, closes_on_clear: bool = True) -> None:
-        from hydra._internal.sources_registry import SourcesRegistry
-        from hydra.core.global_hydra import GlobalHydra
-        from hydra.core.plugins import Plugins
-        from hydra.core.singleton import Singleton
-
-        global_hydra = Singleton._instances.get(GlobalHydra)
-        if isinstance(global_hydra, GlobalHydra) and global_hydra.is_initialized():
-            raise ValueError(
-                "GlobalHydra is already initialized, call GlobalHydra.instance().clear() if you want to re-initialize"
-            )
-        self.closes_on_clear = closes_on_clear
-        self._closed = False
-        self._outer_warned = frozenset(_LEGACY_WARNED)
-        _start_invocation()
-        self._snapshots = _snapshot_singletons(GlobalHydra, Plugins, SourcesRegistry)
-        for _, instance, _ in self._snapshots:
-            # A new session discovers plugins under its own policy; close() restores.
-            if isinstance(instance, Plugins) and instance._discovery_policy is not None:
-                active = _effective_policy()
-                discovered = instance._discovery_policy
-                if (active.plugins, active.legacy_plugin_discovery) != (
-                    discovered.plugins,
-                    discovered.legacy_plugin_discovery,
-                ):
-                    instance._discovery_policy = None
-        # The session keeps the policy active now, including the initializer's own.
-        baseline = _baseline_grants()
+    def __init__(
+        self, policy: Any, warned: set[str], restore: Callable[[], None]
+    ) -> None:
         outer = _current_session()
-        self.session = _Session(
-            _effective_policy(baseline),
-            frozenset(frame.identity for frame in _AUTHORIZATION_FRAMES.get())
-            # Another thread's scopes that an outer session already resolved.
-            | (outer.consumed if outer is not None else frozenset()),
-            len(baseline),
-        )
+        self.identity = _ActivationId()
+        self.number = next(_SESSION_NUMBERS)
+        # A forked process inherits the sessions of its parent, not their threads.
+        self.pid = os.getpid()
+        self.policy = policy
+        # Classes that trusted code registered in the session, outside any policy scope.
+        self.registrations: tuple[Any, ...] = ()
+        # Frames that the policy already includes. The frames of an outer session count,
+        # because that session may belong to another thread.
+        self.consumed = frozenset(
+            frame.identity for frame in _AUTHORIZATION_FRAMES.get()
+        ) | (outer.consumed if outer is not None else frozenset())
+        self.warned = warned
+        # What command-line flags authorized, to show where a grant comes from.
+        self.command_line = _delta()
+        self.checks_off_announced = _checks_off_announced()
+        self.restores = [restore]
+        # Whether clearing GlobalHydra, a newer session or an outer scope may close it.
+        self.closable = False
+        self._closes_on_clear = False
+        still_open = {session.identity for session in _SESSIONS}
+        native = [i for i in _NATIVE_SESSIONS.get() if i in still_open]
+        _NATIVE_SESSIONS.set((*native, self.identity))
+        _SESSIONS.append(self)
 
-    def __enter__(self) -> "_InitializationFrame":
-        from hydra.core.global_hydra import GlobalHydra
-
-        GlobalHydra.instance()._initialization_frame = self
+    def __enter__(self) -> "_Session":
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         if exc_type is not None:
             self.close()
+        else:
+            self.closable = self._closes_on_clear
 
     def close(self) -> None:
-        if self._closed:
+        """Close newer sessions that nothing else will close, newest first, then this."""
+        for session in reversed(_SESSIONS[:]):
+            if session is self or (session.closable and session.number > self.number):
+                session._end()
+
+    def _end(self) -> None:
+        index = _SESSIONS.index(self)
+        newer = _SESSIONS[index + 1 : index + 2]
+        _SESSIONS.remove(self)
+        if newer:
+            # The newer session still uses the state. It restores it when it closes.
+            newer[0].restores += self.restores
             return
-        self._closed = True
-        _restore_singletons(self._snapshots)
-        _LEGACY_WARNED.clear()
-        _LEGACY_WARNED.update(self._outer_warned)
+        for restore in self.restores:
+            restore()
+
+
+def _open_initialization_session(closes_on_clear: bool = True) -> _Session:
+    """Open the session of an initializer, which is a ``with`` block around its body.
+
+    The session captures the policy active now, including the initializer's own. It also
+    captures Hydra-owned registry state, but does not copy application objects.
+
+    hydra.main() passes closes_on_clear=False: a task that clears GlobalHydra must
+    not end the invocation's session or its plugins while other jobs still run.
+    """
+    from hydra._internal.sources_registry import SourcesRegistry
+    from hydra.core.global_hydra import GlobalHydra
+    from hydra.core.plugins import Plugins
+    from hydra.core.singleton import Singleton
+
+    def initialized() -> bool:
+        instance = Singleton._instances.get(GlobalHydra)
+        return isinstance(instance, GlobalHydra) and instance.is_initialized()
+
+    _reject_in_config_load("start an initializer")
+    # Code that replaced GlobalHydra instead of clearing it left its session open.
+    while (stale := _current_session()) and stale.closable and not initialized():
+        stale.close()
+    if initialized():
+        raise ValueError(
+            "GlobalHydra is already initialized, call GlobalHydra.instance().clear() if you want to re-initialize"
+        )
+    snapshots = _snapshot_singletons(GlobalHydra, Plugins, SourcesRegistry)
+    policy = _effective_policy(_baseline_grants())
+    plugins = Singleton._instances.get(Plugins)
+    if isinstance(plugins, Plugins) and plugins._discovery_policy is not None:
+        # A new session discovers plugins under its own policy; closing it restores.
+        discovered = plugins._discovery_policy
+        if (policy.allowed_plugins, policy.legacy_plugin_discovery) != (
+            discovered.allowed_plugins,
+            discovered.legacy_plugin_discovery,
+        ):
+            plugins._discovery_policy = plugins._official = None
+    session = _Session(policy, set(), partial(_restore_singletons, snapshots))
+    session._closes_on_clear = closes_on_clear
+    return session
+
+
+def _close_cleared_session() -> None:
+    """End the current session because its GlobalHydra was cleared."""
+    session = _current_session()
+    if session is not None and session.closable:
+        _reject_in_config_load("clear GlobalHydra")
+        session.close()
+
+
+@contextmanager
+def _isolated_sessions() -> Iterator[None]:
+    """Protect the sessions that are open now, and close those that open inside."""
+    outer = [(session, session.closable) for session in _SESSIONS]
+    for session, _ in outer:
+        session.closable = False
+    try:
+        yield
+    finally:
+        kept = [session for session, _ in outer]
+        for session in reversed([s for s in _SESSIONS if s not in kept]):
+            session.close()
+        for session, closable in outer:
+            session.closable = closable

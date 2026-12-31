@@ -25,17 +25,18 @@ alongside this guide.
   application or a custom `on_job_end` callback if needed. Remove the callback
   from your configuration; it will be removed in Hydra 1.5.
 - Parent traversal in Defaults List config paths is no longer accepted.
-- Filesystem and package config sources now reject reads, lookups and listings
-  outside their selected root, including through symlinks or Windows junctions.
-  Package resources stay within the selected package, including inside archives.
-  Custom resource readers must support rooted traversal without exposing an
-  unestablished filesystem or archive path. Select shared configs as another
-  search-path entry instead of linking outside the root.
-  Listings omit links outside the root; accessing them directly raises an error.
-  Links within the root remain supported. This check assumes a trusted, stable
-  filesystem; it does not protect against concurrent path replacement. Hydra
-  trusts a Python resource reader's implementation; it does not verify where an
-  opaque reader obtains its data.
+- Filesystem and package config sources no longer accept absolute config paths, or
+  config paths that use `..` to leave the config folder or package, even when they
+  return to it. Such a path is an error for reads, lookups and listings, including
+  inside archives. To use configs from another folder, add it to the
+  [config search path](/docs/advanced/search_path).
+- `..` in a config path, or in a `file://` search path entry, is resolved by its
+  text. `link/../x` means `x` beside `link`, even when `link` is a symbolic link.
+- On Windows, config paths can no longer contain drive or device names, `:`, or names
+  that end with a dot or a space.
+- Links in config folders are followed as before. See
+  [Links in config folders](/docs/advanced/search_path#links-in-config-folders)
+  for what this means for untrusted folders.
 - Backslashes in Defaults List config paths are no longer accepted. `/` is the
   only supported config group separator. Paths that used `\` previously
   composed on Windows only, where the operating system resolved the backslash
@@ -75,15 +76,35 @@ alongside this guide.
 Hydra 1.4 adds [authorization](/docs/advanced/authorization) for config sources
 and plugins, alongside the execution whitelist. Each category defaults to
 `LEGACY` in 1.4. Hydra emits an `AuthorizationLegacyWarning` when it loads a
-config source or plugin that a checked policy would refuse. Hydra 1.5 will default every category
-to empty grants.
+config source or plugin that a checked policy would refuse. Hydra 1.5 will check every
+category by default.
 
-- Under a checked policy, a `hydra.searchpath` entry from a config file needs a
-  grant in `allowed_search_path_entries`.
+- Under a checked policy, a `hydra.searchpath` entry in a config needs a grant in
+  `allowed_search_path_entries`. An entry in an override needs one too, unless the
+  policy sets `authorize_from_overrides=True`. The default policy of Hydra 1.4 warns
+  instead. `--config-dir` and `--config-path` work without a grant, unless the policy
+  sets `authorize_from_overrides=False`.
+- When several overrides set `hydra.searchpath`, the last one wins, as for other values.
+  Hydra 1.3 used the first one.
+- Under a checked plugin policy, Hydra loads only its
+  [official plugins](/docs/advanced/authorization#official-plugins) in version 1.4.0rc4
+  or newer, and the plugins that the policy selects. Upgrade the Hydra plugins together
+  with Hydra.
 - Under any non-`LEGACY` category, including an execution whitelist alone, or
-  with `legacy_plugin_discovery=False`, Hydra refuses launchers that do not
+  with `legacy_plugin_discovery=False` or `authorize_from_overrides=False`, Hydra refuses
+  launchers that do not
   install the policy in their workers before any job starts. The Ray and RQ
   launchers do not support this yet; use them only with `LEGACY` policies.
+- Plugins registered during an `initialize()` session or a `@hydra.main()` invocation
+  are removed when it ends. See the
+  [Compose API](/docs/advanced/compose_api#initialization-methods).
+- Code that runs because Hydra loads configuration, for example the initializer of a
+  `pkg://` config package, cannot register plugins or enter an execution whitelist when
+  any category is checked. It warns when every category is `LEGACY`.
+- Configs cannot select [Hydra's own controls](/docs/advanced/execution_whitelist/restricted_targets#hydras-own-controls),
+  such as `hydra.compose` or `GlobalHydra`, as targets.
+- `hydra/launcher` and `hydra/sweeper` accept only a launcher and a sweeper class. The
+  `_target_` must lead to the plugin class by its own module and name.
 - A `compose()` call cannot select plugins that its initialization session did
   not discover.
 - `initialize_config_search_path()` is deprecated. Use

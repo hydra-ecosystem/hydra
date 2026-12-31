@@ -20,10 +20,15 @@ Setting it in a config selected by the Defaults List results in an error.
 You can also set it on the command line; that value **replaces**, rather than
 appends to, the list in the primary config.
 
-Entries from a config file are requests. Under a checked
-[authorization policy](../authorization.md#config-sources), each one needs a
-grant in `allowed_search_path_entries`. A literal command-line or `compose()`
-override is declared by the caller and needs no grant.
+The entries only request sources, in a config and in an override. Under a checked
+[authorization policy](../authorization.md#config-sources), each one needs a grant in
+`allowed_search_path_entries`. In Hydra 1.4, the default policy allows them with a
+warning. To let overrides from the command line and `compose()` calls authorize the
+sources that they name, set
+[`authorize_from_overrides=True`](../authorization.md#command-line-and-overrides).
+
+Tab completion does not import a package that the command line names in
+`hydra.searchpath`. It does not suggest configs from that package.
 
 ### With `config_search_path`
 
@@ -99,7 +104,8 @@ dataset:
   path: /datasets/imagenet
 ```
 
-You can also override the list from the command line:
+You can also override the list from the command line. The policy of the application must
+grant the source, or Hydra 1.4 warns:
 
 ```bash
 python my_app.py 'hydra.searchpath=[pkg://additional_conf]' dataset=imagenet

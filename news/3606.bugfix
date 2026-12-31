@@ -1,1 +1,4 @@
-Keep file and package config reads and listings inside their source roots.
+Refuse config paths that leave their config folder or package; follow links. Refuse
+configs that target Hydra's own controls or replace a log formatter by text. Refuse a
+launcher or sweeper of the wrong plugin type before it is constructed. The last
+hydra.searchpath override wins, also in a rerun.

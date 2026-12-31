@@ -6,11 +6,64 @@ API choices and later clarifications. Reviews cover their exact document version
 see [current status](supporting/status.md) for delivery progress. The APIs below
 specify the planned complete feature, not functionality supplied by this document.
 
+## Revision of 2026-12
+
+The [requirements](requirements.md) were revised after slices 1 to 9. This section lists
+what changes in the design. Where it differs from the text below, this section applies.
+
+Policy
+- `plugins` is now `allowed_plugins`. `authorize_from_overrides` is a new setting. One
+  internal table lists the fields; combination, worker transfer and `--info authorization`
+  loop over it.
+- Lists add to default grants. The default for plugins is Hydra's official plugins.
+- `AuthorizationPolicy.strict()` turns on every check of the running release.
+  `AuthorizationPolicy.unsafe_disable_all_checks()` turns all of them off and warns.
+- `AuthorizationPolicy` cannot be subclassed.
+
+Sessions
+- An initializer, `hydra.main()` and each worker job open a session. Sessions are kept in one
+  process-wide list, not on `GlobalHydra`, so restoring or replacing singletons does not end
+  one. Threads see the current session. A worker job refuses to start while a session of
+  another context is open in the process; a job nested in its own context may start.
+- A `with policy:` block belongs to its context. Leaving it removes only its own entry, in any
+  order.
+- In a context that did not create the session, a policy that turns a check on is not
+  switched off by a session that does not check it. Lists still add to the session's grants.
+
+Sources
+- A literal `hydra.searchpath` override requests a source and does not authorize it, on the
+  command line and in Compose. `authorize_from_overrides=True` changes that; False also
+  requires a grant for `--config-dir` and `--config-path` and refuses `--authorize-plugin`.
+- Only text that the command line or a `compose()` call received counts as typed. Text that
+  contains `${` never authorizes anything.
+- Policy entries use the forms of `config_search_path`, including `caller://`. Bare and
+  relative paths are errors.
+- All sources are checked before any is constructed. One message lists every refusal.
+
+Containment
+- One text rule applies to file and package sources: absolute paths and `..` that leads above
+  the root are refused before any file access. Links are followed.
+
+Plugins
+- An official plugin is recognized by its entry point, its distribution name and a minimum
+  version, from metadata alone.
+- Hydra checks the permission and the type of a plugin class before it constructs that same
+  class. The name is not resolved again.
+- Under a checked policy, a plugin module cannot register further plugins at import.
+- A config cannot select the functions and classes that start, end or replace a session,
+  change the plugin registry or accept an execution whitelist, unless the policy turns
+  the execution checks off with `UNSAFE_DISABLE_AUTHORIZATION_CHECKS`. `HydraConfig` and
+  `ConfigStore` are not among them and follow the normal execution rules.
+
+Later changes in this series add `allowed_env_vars` (R15), `allowed_commands` (R16, R18) and
+`allowed_output_dirs` (R17). Support in the Ray and RQ launchers follows in #3652 and #3653.
+
 ## The core
 
-Most users declare their config sources once. Explicit Python declarations,
-CLI source selections, and literal source-selection overrides add and authorize
-their sources. No duplicate policy or config list is needed. Loaded configuration
+Most users declare their config sources once. Explicit Python declarations
+and the CLI flags `--config-dir` and `--config-path` add and authorize their
+sources. A literal `hydra.searchpath` override adds and requests its source; it
+authorizes it only with `authorize_from_overrides=True`. No duplicate policy or config list is needed. Loaded configuration
 can request additional sources, but those need existing grants. YAML, dataclass
 configs and resulting DictConfig all carry no grant authority. Loading,
 importing or converting a config must not expand Hydra authorization.
@@ -40,13 +93,19 @@ Public signatures:
 AuthorizationPolicy(
     *,
     allowed_search_path_entries=None,
-    plugins=None,
+    allowed_plugins=None,
     execution_whitelist=None,
     legacy_plugin_discovery=None,
+    authorize_from_overrides=None,
 )
 
+AuthorizationPolicy.strict()
+AuthorizationPolicy.unsafe_disable_all_checks()
 replace(grants)
 ```
+
+`strict()` returns a policy that turns on every check of the running release.
+`unsafe_disable_all_checks()` returns a policy that turns all of them off and warns.
 
 The policy is immutable and reusable as a context manager or an `authorization=`
 argument. There is no callable `hydra.authorization(...)` factory, `mode=`
@@ -56,9 +115,10 @@ argument, or separate shared-policy `reset=` list. Qualified access such as
 | Field | Meaning |
 | --- | --- |
 | `allowed_search_path_entries` | Exact config search-path entries, such as `pkg://foo.bar`, that configuration may request later. Grants alone do not add entries. |
-| `plugins` | Installed `hydra.plugins` entry-point names, or explicit `module:Class` selectors. |
+| `allowed_plugins` | Installed `hydra.plugins` entry-point names, or explicit `module:Class` selectors. |
 | `execution_whitelist` | Existing execution grants and patterns, covering instantiate and Hydra logging. Accepts the existing execution unsafe sentinel. |
 | `legacy_plugin_discovery` | Inherited when None; False disables namespace scanning. An explicit scan requires a permissive plugin policy. |
+| `authorize_from_overrides` | Inherited when None. True lets a literal `hydra.searchpath` override, on the command line or in Compose, authorize its source. False means that nothing on the command line or in Compose authorizes anything: a source from an override, `--config-dir` and `--config-path` need a grant from Python, and `--authorize-plugin` is an error. |
 
 `pkg://foo.bar` is a search-path entry identifying a package location; `pkg`
 selects the ConfigSource implementation. The policy field authorizes entries,
@@ -90,7 +150,7 @@ grant-list replacement. A reset does not undo an initialization or past imports.
 ```python
 policy = AuthorizationPolicy(
     allowed_search_path_entries=["pkg://app.conf"],
-    plugins=["joblib"],
+    allowed_plugins=["joblib"],
     execution_whitelist=replace(["app.Model"]),
 )
 ```
@@ -124,7 +184,7 @@ wins; existing plugin hooks and CLI insertion positions remain unchanged.
     config_path="conf",
     config_name="train",
     config_search_path=["pkg://shared.conf", "file:///work/configs"],
-    authorization=AuthorizationPolicy(plugins=["joblib"]),
+    authorization=AuthorizationPolicy(allowed_plugins=["joblib"]),
 )
 def app(cfg):
     ...
@@ -157,7 +217,8 @@ cfg = hydra.compose(
 )
 ```
 
-That literal selection adds and authorizes the source for this call. No policy
+That literal selection adds and requests the source for this call. It authorizes
+the source only with `authorize_from_overrides=True`. No policy
 copy or new Compose `config_search_path` parameter is required. Callers own the
 trust of override strings they pass. A Compose policy cannot retroactively
 authorize plugin discovery. Reject a plugin-policy change requiring discovery
@@ -197,8 +258,10 @@ continues to disable execution checks; ordinary grants never have that effect.
 ## Command line and configuration
 
 Existing `--config-path` and `--config-dir` selections activate and authorize
-their sources. So do literal `hydra.searchpath=[...]` overrides, with the same
-authority on the CLI and in Compose. Do not add `--config-source`.
+their sources, except with `authorize_from_overrides=False`. A literal
+`hydra.searchpath=[...]` override, on the CLI and in Compose, activates and
+requests its source; it authorizes it only with `authorize_from_overrides=True`.
+Do not add `--config-source`.
 
 Authorize plugins with entry-point names, comma-separated values, repeated
 flags, or a combination of both:
@@ -209,7 +272,7 @@ python app.py --config-dir /work/configs --config-name train \
 ```
 
 `--authorize-plugin joblib --authorize-plugin colorlog` is equivalent. Python
-uses the same selectors: `AuthorizationPolicy(plugins=["joblib", "colorlog"])`.
+uses the same selectors: `AuthorizationPolicy(allowed_plugins=["joblib", "colorlog"])`.
 For a plugin without an entry point, use `module:Class`. Ambiguous entry-point
 names fail before importing any candidate. Ordinary plugin config selections
 do not grant plugin permission or execution-whitelist permission.
@@ -239,8 +302,9 @@ boundary. A cached repository must not skip a check required by the current call
 Trusted declarations produce grants in the receiving session or Compose call:
 
 - Hydra's built-in sources, including its bare `structured://` ConfigStore source.
-- Sources supplied by application initialization, CLI source flags, and literal
-  CLI or Compose source-selection overrides.
+- Sources supplied by application initialization and CLI source flags, and by
+  literal CLI or Compose source-selection overrides when
+  `authorize_from_overrides=True`.
 - Entries added or changed programmatically by an authorized SearchPathPlugin.
 
 Record this origin in Hydra-owned search-path state, not by interpreting provider
@@ -255,10 +319,11 @@ declarations last for that session; Compose declarations last for that call.
 Neither mutates the caller's policy object or authorizes an unrelated call.
 
 Keep a config-load scope active around source loading, selected config-module
-imports and structured-config conversion. Hydra's grant-making API paths must
-reject attempts from that scope to install additional policy grants or register
-plugins with authorizing effect. Constructing or returning a policy-looking data
-object is not caller permission. ConfigStore data registration remains allowed.
+imports, structured-config conversion and the resolution of values while Hydra
+composes. Hydra's grant-making API paths must reject attempts from that scope to
+install additional policy grants or register plugins with authorizing effect. When every category is LEGACY, Hydra 1.4 only warns.
+Constructing or returning a policy-looking data object is not caller permission.
+ConfigStore data registration remains allowed.
 Authorized SearchPathPlugin declaration hooks retain their separate trusted
 setup role; config loading does not inherit that grant-making authority.
 This is a check at Hydra's APIs, not a sandbox for Python import side effects,
@@ -283,8 +348,11 @@ Expand `caller://` through the existing trusted initializer mechanism before
 matching. Do not introduce it as a config-controlled way to select a new caller.
 No percent-decoding, wildcard, source-prefix or descendant grant is introduced.
 For filesystem authorization, symlink aliases can require separate exact grants;
-the resolved root used for containment is a separate step. Malformed or ambiguous
-drive-relative paths fail rather than gaining a broader identity. Windows case
+the text check of config paths is a separate step. A malformed or
+ambiguous drive-relative path in a grant, and a drive-relative file path in
+`config_search_path`, are errors in every mode and gain no broader identity. Other
+malformed source text is refused when sources are checked, and under the unsafe value;
+under LEGACY, Hydra 1.4 only warns, as 1.3 did. Windows case
 and separator normalization use native rules. Importability and caches are not
 permission. Matching must be independent of source lookup precedence.
 
@@ -411,24 +479,29 @@ a violation raises an error before config-content reads or directory listing,
 even in compatibility mode or with an explicit source grant.
 
 Resolve a filesystem source root once at initialization. At every load, lookup,
-or listing, resolve the candidate and check native component ancestry against
-that root. Include filenames after extension normalization and children reached
-while enumerating groups. Allow links resolving inside the root; reject outside
-links, traversal and absolute escapes. Another authorized source never widens
-this root. Directory inspection and completion use these same operations.
+or listing, decide by the text of the config path, before following any link:
+`..` removes the previous component, also a link. Refuse a null byte, an absolute
+path and a path that leads above the root. Open the root joined with the remaining
+components, never the original path. Include filenames after extension
+normalization and children reached while enumerating groups. Follow links, also
+when they lead outside the root, without a warning. Another authorized source
+never widens this root. Directory inspection and completion use these same
+operations.
 
 For package sources, authorize the package before importing it. Resolve its
 resource root when first initializing its resources. Directory-backed resources
-use filesystem checks. Archive-backed resources validate relative components
+use the same text check. Archive-backed resources validate relative components
 within the selected package subtree and do not extract the archive. Validate
 paths before joining and listing child names before further traversal. Another
 package inside the same archive is outside this boundary.
 
 Keep resource traversal behind a small internal helper used by all built-in pkg
 operations. Use existing resource APIs, with concrete filesystem/archive handling
-where needed. Trusted virtual loaders must retain rooted traversal; if Hydra
-cannot establish the required root relationship, fail explicitly before read or
-listing. Do not silently convert an unknown Traversable to a filesystem path.
+where needed. The resource loader of an authorized package is trusted code. Hydra
+joins normalized relative components to its root and does not check what it
+returns; if the root lacks the required Traversable operations, fail explicitly
+before read or listing. Do not silently convert an unknown Traversable to a
+filesystem path.
 Exact loader coverage is a finite LLD investigation and must be settled before
 claiming implementation readiness.
 
@@ -436,8 +509,7 @@ The filesystem and import environment are trusted and stable for an operation.
 This design does not close concurrent replacement races, authenticate contents,
 prove hard-link provenance, or constrain authorized Python's file operations.
 There are no directory locks or native platform bindings. Most filesystem paths
-already use realpath; added ancestry checks and repeated candidate resolution
-need measurement, not a claimed performance guarantee.
+already use realpath; the text check of a config path makes no file system call.
 
 ## Unsafe use, migration and diagnostics
 
@@ -464,7 +536,7 @@ unsafe_sources = AuthorizationPolicy(
 cfg = hydra.compose(config_name="train", authorization=unsafe_sources)
 ```
 
-The same value is accepted independently in `plugins` and `execution_whitelist`.
+The same value is accepted independently in `allowed_plugins` and `execution_whitelist`.
 It follows normal policy lifetime: a Compose argument lasts for that call, a main
 argument for that invocation, and initializer policy for its session. Context exit
 restores its previous policy under the existing initialization-capture rules.
@@ -486,7 +558,8 @@ Provide one authorization guide at the proposed
 and execution grants separately, with CLI and Compose examples. Denials identify
 the request, active category checks, and a suitable trusted way to authorize it.
 Explain parent imports and the caller's responsibility for override inputs.
-Document external-link migration by selecting the target as a separate source.
+Document that links in a selected folder are followed, also outside the root,
+and that a link does not authorize its target as a source.
 Never suggest a source unsafe option to fix containment errors.
 
 Diagnostic examples establish the behavior and required information; wording
@@ -495,7 +568,8 @@ may follow the project's style without changing the stated remedy:
 ```text
 Config source 'pkg://extra.conf' is not authorized.
 Add it to AuthorizationPolicy(allowed_search_path_entries=["pkg://extra.conf"]), or
-select it explicitly through initialization or a CLI/Compose source override.
+select it explicitly through initialization or a CLI source flag, or set
+authorize_from_overrides=True for a source override.
 See https://hydra.cc/docs/advanced/authorization/.
 ```
 
@@ -505,7 +579,7 @@ with plugin checks active, refuse the requested use:
 
 ```text
 Plugin 'joblib' is not authorized.
-Use --authorize-plugin joblib or AuthorizationPolicy(plugins=["joblib"]).
+Use --authorize-plugin joblib or AuthorizationPolicy(allowed_plugins=["joblib"]).
 See https://hydra.cc/docs/advanced/authorization/.
 ```
 
@@ -539,7 +613,7 @@ fragments accompany implementation, including the initializer deprecation.
 | R5–R7; AC8–AC10, AC20 | Policy-scoped unsafe values, honest mode diagnostics, migration guide, separate containment rollout. |
 | R8; AC11–AC13, AC25 | Shared policy/context, per-category replacement, execution-only adapters and same-call argument conflict. |
 | R9, R11, R14; AC14–AC15, AC21, AC24 | Exact plugin selection before imports, entry points, legacy warning and scan switch. |
-| R10; AC17–AC20 | Resolved filesystem roots and rooted package resources on every read/lookup/list path. |
+| R10; AC17–AC20 | Text check of config paths against filesystem roots and rooted package resources on every read/lookup/list path. |
 | R12; AC12, AC22 | Initialization transaction and explicit Hydra-owned registry restoration. |
 | R13; AC23 | Trusted worker bootstrap before singleton restore and discovery. |
 
@@ -552,7 +626,8 @@ before claiming the complete feature is ready:
   side effects. The public API and behavior above are the design inputs.
 - Specify search-path origin retention across direct hook edits, repository
   copies, alias expansion, schema handling, caches, reruns and worker bootstrap.
-  Retain literal CLI/Compose authority without making YAML authoritative.
+  Retain the authority of CLI source flags, and of literal overrides with
+  `authorize_from_overrides=True`, without making YAML authoritative.
 - Inventory package Traversable implementations on supported Python versions,
   including archives and trusted virtual loaders. Confirm their root checks;
   missing loader support requires explicit disposition, not unchecked access.

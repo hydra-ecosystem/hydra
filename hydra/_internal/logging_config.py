@@ -218,6 +218,21 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
         self._apply_configured_properties(result, props)
         return result
 
+    def _require_real_formatter(self, formatter: Any, owner: str) -> None:
+        """Refuse a formatter, or a formatter's style, that a property replaced by text.
+
+        Python would use that text as a template that can read Python objects.
+        """
+        if self._execution_whitelist is UNSAFE_DISABLE_EXECUTION_CHECKS:
+            return
+        if not isinstance(formatter, logging.Formatter) or isinstance(
+            getattr(formatter, "_style", None), str
+        ):
+            raise InstantiationException(
+                f"The formatter of {owner} is not a logging.Formatter. Define it "
+                "under 'formatters' and select it with the handler's 'formatter' key."
+            )
+
     def _drop_invalid_formatter_result(self, result: Any, source: Any) -> Any:
         if (
             self._execution_whitelist is not UNSAFE_DISABLE_EXECUTION_CHECKS
@@ -231,6 +246,7 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
                 stacklevel=3,
             )
             return None
+        self._require_real_formatter(result, f"formatter {source!r}")
         return result
 
     def configure_formatter(self, config: Any) -> Any:
@@ -380,6 +396,10 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
             self.add_filters(result, filters)
         props = deferred_config.get(".")
         self._apply_configured_properties(result, props)
+        if result.formatter is not None:
+            self._require_real_formatter(
+                result.formatter, f"handler {type(result).__name__}"
+            )
         return result
 
 
