@@ -17,6 +17,7 @@ from omegaconf import (
 )
 from omegaconf.errors import InterpolationToMissingValueError
 
+from hydra._internal.authorization import _describe_policy
 from hydra._internal.execution_policy import _get_active_execution_whitelist
 from hydra._internal.utils import get_column_widths, run_and_report
 from hydra.core.config_loader import ConfigLoader
@@ -449,14 +450,11 @@ class Hydra:
         config_name: str | None,
         args_parser: ArgumentParser,
         args: Any,
-        parsed_overrides: list["Override"] | None = None,
+        parsed_overrides: list["Override"],
     ) -> None:
-        aliases = self._get_override_aliases(config_name)
         cfg = self.compose_config(
             config_name=None,
-            overrides=[aliases.expand(value) for value in args.overrides]
-            if parsed_overrides is None
-            else args.overrides,
+            overrides=args.overrides,
             run_mode=RunMode.RUN,
             with_log_configuration=True,
             parsed_overrides=parsed_overrides,
@@ -746,6 +744,7 @@ class Hydra:
         activate_config_repository: bool = False,
         skip_missing_defaults: bool = False,
         parsed_overrides: list["Override"] | None = None,
+        typed_overrides: bool = False,
     ) -> DictConfig:
         """
         :param config_name:
@@ -757,12 +756,14 @@ class Hydra:
         :param activate_config_repository: True to retain the effective repository on the invocation loader
         :param skip_missing_defaults: True to omit unresolved mandatory Defaults List choices
         :param parsed_overrides: Parsed CLI overrides to reuse during composition
+        :param typed_overrides: True if the overrides are the argument of compose()
         :return:
         """
 
-        if (activate_config_repository or parsed_overrides is not None) and isinstance(
-            self.config_loader, ConfigLoaderImpl
-        ):
+        if (
+            (activate_config_repository or parsed_overrides is not None)
+            and isinstance(self.config_loader, ConfigLoaderImpl)
+        ) or (typed_overrides and type(self.config_loader) is ConfigLoaderImpl):
             cfg = self.config_loader._load_configuration(
                 config_name=config_name,
                 overrides=overrides,
@@ -772,6 +773,7 @@ class Hydra:
                 skip_missing_defaults=skip_missing_defaults,
                 activate_config_repository=activate_config_repository,
                 parsed_overrides=parsed_overrides,
+                typed_overrides=typed_overrides,
             )
         # Preserve the existing call signature for custom config loaders.
         elif skip_missing_defaults and type(self.config_loader) is ConfigLoaderImpl:
@@ -826,12 +828,27 @@ class Hydra:
 
         self._log_header(f"Hydra {__version__}", filler="=")
         self._print_plugins()
+        self._print_authorization(config_name, overrides)
         self._print_aliases(
             config_name, overrides, run_mode, skip_missing_defaults, parsed_overrides
         )
         self._print_config_info(
             config_name, overrides, run_mode, skip_missing_defaults, parsed_overrides
         )
+
+    def _print_authorization(
+        self,
+        config_name: str | None,
+        overrides: list[str],
+        run_mode: RunMode = RunMode.RUN,
+        skip_missing_defaults: bool = False,
+        parsed_overrides: list["Override"] | None = None,
+    ) -> None:
+        assert log is not None
+        log.debug("")
+        self._log_header("Authorization", filler="*")
+        for line in _describe_policy():
+            log.debug(line)
 
     def _get_override_aliases(self, config_name: str | None) -> OverrideAliases:
         if isinstance(self.config_loader, ConfigLoaderImpl):
@@ -955,6 +972,7 @@ class Hydra:
         options = {
             "all": self._print_all_info,
             "aliases": self._print_aliases,
+            "authorization": self._print_authorization,
             "defaults": self._print_defaults_list,
             "defaults-tree": self._print_defaults_tree,
             "config": self._print_config_info,

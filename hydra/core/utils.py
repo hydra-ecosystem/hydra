@@ -119,7 +119,10 @@ def run_job(
     configure_logging: bool = True,
 ) -> "JobReturn":
     # Imported lazily because execution_policy's resolver imports core.utils.
+    from hydra._internal.authorization import _require_worker_policy
     from hydra._internal.execution_policy import execution_whitelist
+
+    _require_worker_policy(hydra_context.authorization_bootstrap, "Running a job")
 
     # A context without a transported whitelist inherits the active policy.
     policy = (

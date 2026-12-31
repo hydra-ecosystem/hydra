@@ -49,11 +49,14 @@ The `--info` flag can provide information about various aspects of Hydra and you
  - `--info all`: Default behavior, prints everything
  - `--info aliases`: Lists override aliases and shows how supplied overrides expand,
    including unchanged inputs. This does not require full composition.
+ - `--info authorization`: Prints the active
+   [authorization policy](/advanced/authorization.md#show-the-active-policy)
  - `--info config`: Prints information useful to understanding the config composition:  
    Config Search Path, Defaults Tree, Defaults List and the final config.
  - `--info defaults`: Prints the Final Defaults List
  - `--info defaults-tree`: Prints the Defaults Tree
  - `--info plugins`: Prints information about installed plugins
+ - `--info searchpath`: Prints the Config Search Path
 
 For example, if `bs` aliases `trainer.batch_size`,
 `python my_app.py --info aliases bs=32` shows

@@ -1,8 +1,11 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
+import ntpath
+import os
+import sys
 from typing import Any, Callable
 
 from omegaconf import DictConfig, OmegaConf
-from pytest import mark, param, raises
+from pytest import MonkeyPatch, mark, param, raises
 
 from hydra._internal import utils
 from hydra._internal.utils import get_args
@@ -117,7 +120,7 @@ def test_authorize_plugin_flags_merge_in_first_occurrence_order() -> None:
         ]
     )
     with utils._invocation_policy(args):
-        assert _effective_policy().plugins == ("a", "b", "c")
+        assert _effective_policy().allowed_plugins[-3:] == ("a", "b", "c")
 
 
 @mark.parametrize("value", ["a,,b", "", " , "])
@@ -155,6 +158,37 @@ def test_config_search_path_rejects_invalid_entries(entries: Any, message: str) 
 
     with raises(HydraException, match=message):
         utils.resolve_config_search_path(entries, "/x/app.py", None)
+
+
+@mark.skipif(sys.platform != "win32", reason="Windows file URIs")
+@mark.parametrize("entry", ["file:///C:/conf", "file://C:/conf", "file:///c:\\conf"])
+def test_windows_file_uri_forms(entry: str) -> None:
+    from hydra._internal.authorization import _source_key
+
+    [source] = utils.resolve_config_search_path([entry], None, None)
+    assert _source_key(source) == "file://c:\\conf"
+
+
+@mark.parametrize(
+    "entry", ["caller://C:conf", "caller://D:conf", "caller://\\\\server\\share\\conf"]
+)
+def test_caller_source_refuses_a_windows_drive(
+    entry: str, monkeypatch: MonkeyPatch
+) -> None:
+    from hydra.errors import HydraException
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(os, "path", ntpath)
+    with raises(HydraException, match="requires a relative caller path"):
+        utils.resolve_config_search_path([entry], "C:\\app\\app.py", None)
+
+
+@mark.parametrize("entry", ["caller://", "caller://conf"])
+def test_caller_source_needs_a_caller(entry: str) -> None:
+    from hydra.errors import HydraException
+
+    with raises(HydraException, match="the calling code is not in a file"):
+        utils.resolve_config_search_path([entry], None, None)
 
 
 def test_public_authorization_module_aliases_internal_objects() -> None:

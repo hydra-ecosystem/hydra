@@ -9,6 +9,8 @@ import os
 import re
 import sys
 from abc import abstractmethod
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 
 from hydra.errors import ConfigCompositionException
 from omegaconf import (
@@ -217,13 +219,27 @@ class CompletionPlugin(Plugin):
         return matched_groups, exact_match
 
     def _query(self, config_name: str | None, line: str) -> list[str]:
+        from hydra._internal.authorization import _COMPLETING
+
+        token = _COMPLETING.set(True)
+        try:
+            return self._complete(config_name, line)
+        finally:
+            _COMPLETING.reset(token)
+
+    def _complete(self, config_name: str | None, line: str) -> list[str]:
         from hydra._internal.config_loader_impl import ConfigLoaderImpl
         from hydra._internal.override_aliases import OverrideAliases, split_override
 
         from .._internal.utils import get_args
 
         new_word = len(line) == 0 or line[-1] == " "
-        parsed_args = get_args(line.split())
+        try:
+            # An incomplete command must not print usage help at the user's prompt.
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                parsed_args = get_args(line.split())
+        except SystemExit:
+            return []
         if parsed_args.config_name is not None:
             config_name = parsed_args.config_name
         words = parsed_args.overrides

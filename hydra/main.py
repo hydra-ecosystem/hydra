@@ -40,7 +40,9 @@ def main(
     :param config_search_path: Additional config sources searched after config_path,
                             in order: absolute file://, pkg://, structured://module or
                             caller:// URIs (caller:// is relative to the declaring file).
-    :param authorization: An AuthorizationPolicy active for the whole invocation.
+    :param authorization: An AuthorizationPolicy active for the whole invocation. Set
+                            authorize_from_overrides=False in it when other people can
+                            choose the command-line arguments.
     """
 
     if authorization is not None and execution_whitelist is not _OMITTED:

@@ -1,6 +1,7 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 from typing import Any
 
+from hydra._internal.authorization import _shown
 from hydra.core.singleton import Singleton
 from hydra.plugins.config_source import ConfigSource
 
@@ -27,7 +28,7 @@ class SourcesRegistry(metaclass=Singleton):
         if scheme not in self.types:
             supported = ", ".join(sorted(self.types.keys()))
             raise ValueError(
-                f"No config source registered for schema {scheme}, supported types : [{supported}]"
+                f"No config source registered for schema {_shown(scheme)}, supported types : [{supported}]"
             )
         from hydra.core.plugins import Plugins
 

@@ -70,7 +70,8 @@ def test_setup_plugins(
     hydra_context = HydraContext(config_loader=config_loader, callbacks=Callbacks())
     plugin_instance = Plugins.instance()
     monkeypatch.setattr(Plugins, "check_usage", lambda _: None)
-    monkeypatch.setattr(plugin_instance, "_instantiate", lambda _: plugin)
+    monkeypatch.setattr(plugin_instance, "_plugin_class", lambda *_: type(plugin))
+    monkeypatch.setattr(plugin_instance, "_construct", lambda *_: plugin)
 
     msg = "setup() got an unexpected keyword argument 'hydra_context'"
     with raises(TypeError, match=re.escape(msg)):
