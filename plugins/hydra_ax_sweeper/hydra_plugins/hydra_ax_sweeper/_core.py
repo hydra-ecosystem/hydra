@@ -16,6 +16,7 @@ from ax.exceptions.core import SearchSpaceExhausted, UnsupportedError  # type: i
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.core.override_parser.types import IntervalSweep, Override, Transformer
 from hydra.core.plugins import Plugins
+from hydra.core.utils import _save_output
 from hydra.plugins.launcher import Launcher
 from hydra.plugins.sweeper import Sweeper
 from hydra.types import HydraContext, TaskFunction
@@ -260,7 +261,7 @@ class CoreAxSweeper(Sweeper):
                 break
 
         results_to_serialize = {"optimizer": "ax", "ax": best_parameters}
-        OmegaConf.save(
+        _save_output(
             OmegaConf.create(results_to_serialize),
             f"{self.sweep_dir}/optimization_results.yaml",
         )

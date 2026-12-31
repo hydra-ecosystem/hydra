@@ -94,8 +94,8 @@ attributes and mapping items, including live function globals and other
 implementation metadata. The equivalent `collections.UserString.format` and
 `format_map` methods are restricted as well. Hydra logging configuration also
 rejects the `{` format style; use `%` or `$` style instead. A configured
-formatter factory or class result that is not a `logging.Formatter` is ignored
-with a warning, leaving the handler's default formatter in place. These
+formatter factory or class result that is not a `logging.Formatter` is an error
+under a whitelist. Without one, Hydra 1.4 ignores it with a warning. These
 restrictions do not affect ordinary format strings used by trusted Python code
 or OmegaConf.
 

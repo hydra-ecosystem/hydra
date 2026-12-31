@@ -36,7 +36,8 @@ hydra:
 ```
 
 This example selects Joblib for multiruns (assuming its launcher plugin is
-installed), sets `ORG=example` in Hydra jobs, and changes the output paths.
+installed), sets `ORG=example` in Hydra jobs, and changes the output paths. The
+application must [permit](../advanced/authorization.md) the variable and both folders.
 The absolute `/hydra/launcher` path is needed because the Defaults List is
 inside the `hydra/env` group. The `# @package _global_` directive puts the
 values at the root of Hydra's configuration. Include `__init__.py` in each

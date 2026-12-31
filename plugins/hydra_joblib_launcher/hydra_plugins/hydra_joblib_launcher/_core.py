@@ -1,14 +1,17 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import logging
 import sys
-from pathlib import Path
 from typing import Any, Sequence, cast
 
-from hydra._internal.authorization import authorization_worker_context
+from hydra._internal.authorization import (
+    authorization_worker_context,
+    authorize_output_path,
+)
 from hydra.core.hydra_config import HydraConfig
 from hydra.core.singleton import Singleton
 from hydra.core.utils import (
     JobReturn,
+    _create_dir,
     configure_log,
     filter_overrides,
     run_job,
@@ -174,10 +177,11 @@ def launch(
             launcher.hydra_context, "execution_whitelist", None
         ),
     )
-    sweep_dir = Path(str(launcher.config.hydra.sweep.dir))
-    sweep_dir.mkdir(parents=True, exist_ok=True)
+    sweep_dir = _create_dir(launcher.config.hydra.sweep.dir)
 
     joblib_cfg = dict(launcher.joblib)
+    if joblib_cfg.get("temp_folder") is not None:
+        joblib_cfg["temp_folder"] = authorize_output_path(joblib_cfg["temp_folder"])
     process_joblib_cfg(joblib_cfg)
     selected_backend = joblib_cfg["backend"]
     inner_max_num_threads = joblib_cfg.pop("inner_max_num_threads", None)

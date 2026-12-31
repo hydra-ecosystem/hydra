@@ -35,8 +35,8 @@ configurations. Add application-defined handlers, formatters, filters, queues,
 and listeners explicitly.
 
 The execution whitelist controls which logging components configuration can
-select. It does not restrict file destinations or sandbox an authorized
-component's behavior.
+select. It does not sandbox an authorized component's behavior. The
+[output folders](/docs/advanced/authorization#log-files) control where log files can be.
 
 ## Migrate direct calls
 

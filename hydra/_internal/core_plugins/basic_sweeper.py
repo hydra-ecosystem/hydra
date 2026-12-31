@@ -22,15 +22,14 @@ import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig
 
 from hydra.core.config_store import ConfigStore
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.core.override_parser.types import Override
-from hydra.core.utils import JobReturn
+from hydra.core.utils import JobReturn, _create_dir, _save_output
 from hydra.errors import HydraException
 from hydra.plugins.launcher import Launcher
 from hydra.plugins.sweeper import Sweeper
@@ -160,9 +159,8 @@ class BasicSweeper(Sweeper):
         returns: list[Sequence[JobReturn]] = []
 
         # Save sweep run config in top level sweep working directory
-        sweep_dir = Path(self.config.hydra.sweep.dir)
-        sweep_dir.mkdir(parents=True, exist_ok=True)
-        OmegaConf.save(self.config, sweep_dir / "multirun.yaml")
+        sweep_dir = _create_dir(self.config.hydra.sweep.dir)
+        _save_output(self.config, sweep_dir / "multirun.yaml")
 
         # Validate that jobs can be safely composed, before the first one starts.
         # This can be a bit slow for large jobs. can potentially allow disabling from the config.

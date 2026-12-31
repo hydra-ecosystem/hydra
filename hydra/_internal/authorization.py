@@ -172,6 +172,12 @@ _GRANT_FIELDS: dict[str, _GrantField] = {
         "commands that need permission",
         f"{_DOCS}/authorization/#commands",
     ),
+    "allowed_output_dirs": _GrantField(
+        lambda entry: _output_dir_entry(entry),
+        "output locations that need permission",
+        f"{_DOCS}/authorization/#output-folders",
+        lambda: _default_output_dirs(),
+    ),
 }
 
 
@@ -241,11 +247,15 @@ class _Delta(NamedTuple):
     execution_whitelist: Any = None
     allowed_env_vars: Any = None
     allowed_commands: Any = None
+    allowed_output_dirs: Any = None
     legacy_plugin_discovery: bool | None = None
     authorize_from_overrides: bool | None = None
     # Trusted Plugins.register() class grants, only in an effective policy. A
     # replace() of allowed_plugins clears them.
     registered_plugins: tuple[Any, ...] = ()
+    # Folders of a typed hydra.run.dir or hydra.sweep.dir, only in an effective policy.
+    # A replace() of allowed_output_dirs clears them.
+    typed_output_dirs: tuple[str, ...] = ()
 
     def granted(self, field: str) -> Any:
         """LEGACY, the unsafe value, or the entries with the defaults filled in."""
@@ -295,6 +305,8 @@ def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
             changes[name] = getattr(delta, name)
     if isinstance(delta.allowed_plugins, _Replace):
         changes["registered_plugins"] = ()
+    if isinstance(delta.allowed_output_dirs, _Replace):
+        changes["typed_output_dirs"] = ()
     return policy._replace(**changes)
 
 
@@ -454,6 +466,10 @@ def _describe_policy(policy: _EffectivePolicy) -> str:
                 (f"{c.__module__}:{c.__qualname__}", "Python")
                 for c in policy.registered_plugins
             ]
+        if field == "allowed_output_dirs" and state == "checked":
+            if policy.authorize_from_overrides is not False:
+                entries += [(e, "command line") for e in policy.typed_output_dirs]
+            entries = [(_folder_text(entry), origin) for entry, origin in entries]
         lines += [f"  {entry} ({origin})" for entry, origin in entries]
         if state == "checked" and not entries:
             lines.append("  nothing is allowed")
@@ -517,6 +533,7 @@ class AuthorizationPolicy(_Activation):
         execution_whitelist: Any = None,
         allowed_env_vars: Any = None,
         allowed_commands: Any = None,
+        allowed_output_dirs: Any = None,
         legacy_plugin_discovery: bool | None = None,
         authorize_from_overrides: bool | None = None,
     ) -> None:
@@ -533,6 +550,7 @@ class AuthorizationPolicy(_Activation):
             "execution_whitelist": execution_whitelist,
             "allowed_env_vars": allowed_env_vars,
             "allowed_commands": allowed_commands,
+            "allowed_output_dirs": allowed_output_dirs,
         }
         super().__init__(
             _Delta(
@@ -579,7 +597,8 @@ class AuthorizationPolicy(_Activation):
         fields = ", ".join(
             f"{name}={value!r}"
             for name, value in self._delta._asdict().items()
-            if value is not None and name != "registered_plugins"
+            if name in _GRANT_FIELDS or name in _SETTINGS
+            if value is not None
         )
         return f"AuthorizationPolicy({fields})"
 
@@ -628,13 +647,12 @@ def _source_key(path: str) -> str:
     return f"{scheme}://{body}"
 
 
-def _source_entry(entry: str) -> str:
-    """A source that a policy allows: a full URI, with caller:// resolved now."""
+def _uri_entry(field: str, entry: str) -> str:
+    """A full URI, with caller:// resolved now."""
 
     def invalid(reason: str) -> HydraException:
         return HydraException(
-            f"Invalid allowed_search_path_entries entry {entry!r}: {reason}. "
-            f"See {_DOCS}/authorization/#config-sources"
+            f"Invalid {field} entry {entry!r}: {reason}. See {_GRANT_FIELDS[field].page}"
         )
 
     scheme, _, body = entry.partition("://")
@@ -651,10 +669,16 @@ def _source_entry(entry: str) -> str:
         file = frame.f_globals.get("__file__") if frame is not None else None
         if file is None or not os.path.isfile(file):  # "<stdin>" is not a file
             raise invalid("the policy is not created in a file")
-        return _source_key(f"file://{compute_search_path_dir(file, None, body or '.')}")
+        return f"file://{compute_search_path_dir(file, None, body or '.')}"
     if scheme == "file" and not os.path.isabs(body):
         raise invalid("expected an absolute path")
-    return _source_key(entry)
+    if scheme != "file" and field == "allowed_output_dirs":
+        raise invalid("expected a folder, or a file:// or caller:// URI")
+    return entry
+
+
+def _source_entry(entry: str) -> str:
+    return _source_key(_uri_entry("allowed_search_path_entries", entry))
 
 
 # Where a source comes from. Anything without a declaration comes from a config.
@@ -821,6 +845,117 @@ def authorize_command(command: str | Sequence[str]) -> None:
     _authorize_commands([command])
 
 
+# A relative folder keeps the working directory that it belongs to, before this mark. An
+# absolute path from os.path.abspath() cannot contain it.
+_RELATIVE = "/./"
+
+
+def _output_dir_entry(entry: str) -> str:
+    if "\0" in entry:
+        raise TypeError(f"Invalid allowed_output_dirs entry {entry!r}")
+    if "://" in entry:
+        entry = _uri_entry("allowed_output_dirs", entry).removeprefix("file://")
+    if os.path.isabs(entry):
+        return os.path.abspath(entry)
+    return f"{os.getcwd()}{_RELATIVE}{entry}"
+
+
+def _default_output_dirs() -> tuple[str, ...]:
+    """The default folders, in the working directory where the session started."""
+    session = _current_session()
+    start = os.getcwd() if session is None else session.directory
+    return tuple(f"{start}{_RELATIVE}{name}" for name in ("outputs", "multirun"))
+
+
+def _folder_text(entry: str) -> str:
+    start, relative, name = entry.partition(_RELATIVE)
+    return os.path.normpath(os.path.join(start, name)) if relative else entry
+
+
+def _is_within(path: str, folder: str) -> bool:
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    try:
+        return os.path.commonpath([path, folder]) == folder
+    except ValueError:
+        return False  # Another drive.
+
+
+def _leaves_through_link(entry: str) -> bool:
+    """A relative folder counts only when its links stay in the working directory."""
+    start, relative, _ = entry.partition(_RELATIVE)
+    text = _folder_text(entry)
+    return (
+        relative != ""
+        and _is_within(text, start)
+        and not _is_within(os.path.realpath(text), os.path.realpath(start))
+    )
+
+
+def _refuse_output(request: str, path: str, policy: _EffectivePolicy) -> None:
+    field = "allowed_output_dirs"
+    if policy.allowed_output_dirs is LEGACY:
+        typed = [os.path.realpath(_folder_text(e)) for e in policy.typed_output_dirs]
+        if policy.authorize_from_overrides is False and any(
+            _is_within(path, folder) for folder in typed
+        ):
+            # The application does not accept it, also while the list only warns.
+            policy = policy._replace(allowed_output_dirs=())
+        elif any(f == field and _is_within(path, shown) for f, shown in _WARNED):
+            return  # A folder above it has the warning.
+    _report(field, [request], policy, CompactHydraException)
+    _WARNED.add((field, path))
+
+
+def authorize_output_path(path: str | os.PathLike[str]) -> str:
+    """Check a file or folder that a config names, just before you create or change it.
+
+    It warns or raises when no allowed folder contains the location, with links resolved.
+
+    :return: the resolved path. Write there.
+    """
+    field = "allowed_output_dirs"
+    policy = _effective_policy()
+    resolved = os.path.realpath(os.fspath(path))
+    granted = policy.granted(field)
+    if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return resolved
+    entries = _default_output_dirs() if granted is LEGACY else granted
+    if policy.authorize_from_overrides is not False:
+        entries += policy.typed_output_dirs
+    request = resolved
+    for entry in entries:
+        if _is_within(resolved, os.path.realpath(_folder_text(entry))):
+            if not _leaves_through_link(entry):
+                return resolved
+            # The reason comes first, because a long request is cut.
+            request = f"through a link that leaves the working directory: {resolved}"
+    _refuse_output(request, resolved, policy)
+    return resolved
+
+
+def _authorize_log_file(path: Any, builtin: bool) -> str:
+    """Check the file of a log handler. ``builtin``: exactly logging.FileHandler."""
+    resolved = authorize_output_path(os.fsdecode(path))
+    policy = _effective_policy()
+    if policy.allowed_output_dirs is not UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        if builtin and not resolved.lower().endswith((".log", ".txt")):
+            request = f"log file that does not end in .log or .txt: {resolved}"
+            _report("allowed_output_dirs", [request], policy, CompactHydraException)
+        if os.name == "nt" and ":" in os.path.splitdrive(resolved)[1]:
+            request = f"log file with a colon in its name: {resolved}"
+            _report("allowed_output_dirs", [request], policy, CompactHydraException)
+    return resolved
+
+
+def _authorize_log_suffix(suffix: str) -> None:
+    """A rotated log file must stay in the folder of the log file."""
+    policy = _effective_policy()
+    if policy.allowed_output_dirs is not UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        if "/" in suffix or "\\" in suffix:
+            request = f"suffix of a log file with a path: {suffix}"
+            _report("allowed_output_dirs", [request], policy, CompactHydraException)
+
+
 class _AuthorizationBootstrap(NamedTuple):
     """Trusted policy a launcher carries to its workers, separate from job config."""
 
@@ -861,7 +996,10 @@ def authorization_worker_context(bootstrap: Any) -> Iterator[None]:
         Singleton._instances, BaseContainer._resolvers = instances, resolvers
 
     active = _effective_policy(_baseline_grants())
+    outer = _current_session()
     session = _Session(active if bootstrap is None else bootstrap.policy, restore)
+    if outer is not None:
+        session.directory = outer.directory
     try:
         yield
     finally:
@@ -897,7 +1035,8 @@ def _check_restored_bootstrap(bootstrap: Any) -> None:
 def _comparable(policy: _EffectivePolicy) -> tuple[Any, ...]:
     """What two policies must share to be the same: all but registered classes."""
     lists = (policy.granted(field) for field in _GRANT_FIELDS)
-    return (*lists, *(getattr(policy, name) for name in _SETTINGS))
+    settings = (getattr(policy, name) for name in _SETTINGS)
+    return (*lists, *settings, policy.typed_output_dirs)
 
 
 def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]:
@@ -957,6 +1096,7 @@ class _Session:
         # Classes that trusted code registered in the session, outside any block.
         self.registrations: tuple[Any, ...] = ()
         self.ended = False
+        self.directory = os.getcwd()
         self._policy = policy
         self._restore = restore
         _enter(self, policy)
@@ -1025,7 +1165,9 @@ class _InitializationSession(_Session):
     not end the invocation's session or its plugins while other jobs still run.
     """
 
-    def __init__(self, closes_on_clear: bool = True) -> None:
+    def __init__(
+        self, closes_on_clear: bool = True, typed_output_dirs: Iterable[str] = ()
+    ) -> None:
         from hydra._internal.sources_registry import SourcesRegistry
         from hydra.core.global_hydra import GlobalHydra
         from hydra.core.plugins import Plugins
@@ -1039,7 +1181,9 @@ class _InitializationSession(_Session):
                 "GlobalHydra.instance().clear() if you want to re-initialize"
             )
         _end_replaced_sessions(Singleton._instances)
+        typed = tuple(_output_dir_entry(folder) for folder in typed_output_dirs)
         policy = _effective_policy(_baseline_grants())
+        policy = policy._replace(typed_output_dirs=(*policy.typed_output_dirs, *typed))
         warned = frozenset(_WARNED)
         _start_invocation()
         snapshots = _snapshot_singletons(GlobalHydra, Plugins, SourcesRegistry)

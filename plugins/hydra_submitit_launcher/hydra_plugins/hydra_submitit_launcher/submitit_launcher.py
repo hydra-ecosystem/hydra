@@ -3,15 +3,21 @@ import logging
 import os
 import re
 from abc import abstractmethod
-from pathlib import Path
 from typing import Any, Sequence
 
 from hydra._internal.authorization import (
     _authorize_commands,
     authorization_worker_context,
+    authorize_output_path,
 )
 from hydra.core.singleton import Singleton
-from hydra.core.utils import JobReturn, filter_overrides, run_job, setup_globals
+from hydra.core.utils import (
+    JobReturn,
+    _create_dir,
+    filter_overrides,
+    run_job,
+    setup_globals,
+)
 from hydra.plugins.launcher import Launcher
 from hydra.types import HydraContext, TaskFunction
 from omegaconf import DictConfig, OmegaConf, open_dict
@@ -141,7 +147,8 @@ class BaseSubmititLauncher(Launcher):
         params = self.params
         _authorize_settings(params)
         # build executor
-        init_params = {"folder": self.params["submitit_folder"]}
+        folder = authorize_output_path(str(self.params["submitit_folder"]))
+        init_params = {"folder": folder}
         specific_init_keys = {"max_num_timeout", "python"}
 
         init_params.update(
@@ -167,8 +174,7 @@ class BaseSubmititLauncher(Launcher):
             f"Submitit '{self._EXECUTOR}' sweep output dir : "
             f"{self.config.hydra.sweep.dir}"
         )
-        sweep_dir = Path(str(self.config.hydra.sweep.dir))
-        sweep_dir.mkdir(parents=True, exist_ok=True)
+        sweep_dir = _create_dir(self.config.hydra.sweep.dir)
         if "mode" in self.config.hydra.sweep:
             mode = int(str(self.config.hydra.sweep.mode), 8)
             os.chmod(sweep_dir, mode=mode)

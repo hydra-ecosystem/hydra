@@ -10,6 +10,7 @@ from pathlib import Path
 from textwrap import dedent
 from typing import Any, Callable, cast
 
+from hydra._internal.authorization import _authorize_log_file, _authorize_log_suffix
 from hydra._internal.deprecation_warning import deprecation_warning
 from hydra._internal.execution_policy import (
     UNSAFE_DISABLE_EXECUTION_CHECKS,
@@ -30,7 +31,7 @@ from hydra._internal.execution_policy import (
     _target_permission_message,
     _validated_execution_policy,
 )
-from hydra.errors import InstantiationException
+from hydra.errors import HydraException, InstantiationException
 
 # Hydra's built-in logging configurations must continue to work when an
 # application enables a restrictive execution whitelist. Keep this list exact so
@@ -214,10 +215,14 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
             self._execution_whitelist is not UNSAFE_DISABLE_EXECUTION_CHECKS
             and not isinstance(result, logging.Formatter)
         ):
-            warnings.warn(
+            problem = (
                 f"Logging formatter {source!r} returned "
-                f"{type(result).__name__} instead of logging.Formatter; "
-                "ignoring the configured formatter.",
+                f"{type(result).__name__} instead of logging.Formatter"
+            )
+            if self._execution_whitelist is not None:
+                raise InstantiationException(problem)
+            warnings.warn(
+                f"{problem}; ignoring the configured formatter.",
                 UserWarning,
                 stacklevel=3,
             )
@@ -278,7 +283,28 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
         configure_queue_handler = getattr(super(), "_configure_queue_handler")
         return configure_queue_handler(klass, **kwargs)
 
+    def _check_handler(self, handler: logging.Handler) -> None:
+        """Check the file and the formatter that a configured handler really has."""
+        if isinstance(handler, logging.FileHandler):
+            _authorize_log_file(
+                handler.baseFilename, type(handler) is logging.FileHandler
+            )
+        if isinstance(handler, logging.handlers.TimedRotatingFileHandler):
+            _authorize_log_suffix(str(handler.suffix))
+        if handler.formatter is not None:
+            handler.formatter = self._drop_invalid_formatter_result(
+                handler.formatter, "formatter"
+            )
+
     def configure_handler(self, config: Any) -> Any:
+        factory = config.get("()", config.get("class"))
+        if config.get("filename") is not None:
+            if isinstance(factory, str):
+                factory = self.resolve(factory)
+            # Before the handler opens the file.
+            config["filename"] = _authorize_log_file(
+                config["filename"], factory is logging.FileHandler
+            )
         if "()" in config:
             self._prepare_custom_factory(config)
         handler_class = config.get("class")
@@ -370,7 +396,12 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
         if filters:
             self.add_filters(result, filters)
         props = deferred_config.get(".")
-        self._apply_configured_properties(result, props)
+        try:
+            self._apply_configured_properties(result, props)
+            self._check_handler(result)
+        except Exception:
+            result.close()
+            raise
         return result
 
 
@@ -396,8 +427,8 @@ def configure_logging(
         ).configure()
     except ValueError as e:
         cause = e.__cause__
-        while cause is not None and not isinstance(cause, InstantiationException):
+        while cause is not None and not isinstance(cause, HydraException):
             cause = cause.__cause__
-        if isinstance(cause, InstantiationException):
+        if isinstance(cause, HydraException):
             raise ValueError(f"{e}\n{cause}") from e
         raise

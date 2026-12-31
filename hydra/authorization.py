@@ -10,6 +10,7 @@ from hydra._internal.authorization import (
     UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
     AuthorizationPolicy,
     authorize_command,
+    authorize_output_path,
     replace,
 )
 
@@ -18,5 +19,6 @@ __all__ = [
     "LEGACY",
     "UNSAFE_DISABLE_AUTHORIZATION_CHECKS",
     "authorize_command",
+    "authorize_output_path",
     "replace",
 ]
