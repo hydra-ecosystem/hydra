@@ -1,6 +1,6 @@
 {
   "generated_on": "2026-12-31",
-  "generated_at": "2026-12-31T17:15:37Z",
+  "generated_at": "2026-12-31T17:18:18Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
     "open_total": 57,
@@ -114,6 +114,10 @@
         {
           "number": 3657,
           "url": "https://github.com/hydra-ecosystem/hydra/pull/3657"
+        },
+        {
+          "number": 3658,
+          "url": "https://github.com/hydra-ecosystem/hydra/pull/3658"
         }
       ],
       "created": "2026-11-02",
@@ -3063,6 +3067,14 @@
   ],
   "updates": [
     {
+      "ts": "2026-12-31T17:18:18Z",
+      "kind": "pr",
+      "issue": 3606,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3606",
+      "title": "Authorize config search-path entries and plugins",
+      "detail": "linked #3658"
+    },
+    {
       "ts": "2026-12-31T16:21:51Z",
       "kind": "pr",
       "issue": 3606,
@@ -4709,13 +4721,6 @@
       "issue": 3324,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3324",
       "title": "Align bundled plugin dependencies with Hydra release lines"
-    },
-    {
-      "ts": "2026-10-01T06:35:44Z",
-      "kind": "closed",
-      "issue": 1885,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1885",
-      "title": "follow up with shell testing for #1842"
     }
   ]
 }
