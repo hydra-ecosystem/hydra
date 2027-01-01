@@ -191,14 +191,13 @@ owned by their applications.
 
 ## Async tasks and application-created threads
 
-A policy passed to `@hydra.main()` or captured by an initializer also applies in
-threads that the application starts during that invocation or session. This does
-not include [config passthrough](../hydra_main.md#config-passthrough), `my_app(cfg)`,
-where the policy applies only to the calling thread.
+An execution whitelist is part of the authorization policy. It is active only in the
+thread that entered it: a policy passed to `@hydra.main()` or an initializer, and a
+`with execution_whitelist()` context, do not reach threads that the application starts.
+See [Threads and jobs](../authorization.md#threads-and-jobs) to copy the policy into a
+thread. Overlapping async tasks have their own contexts.
 
-A `with execution_whitelist()` context is isolated between overlapping async
-tasks. It is not guaranteed to propagate into threads created by application
-code. Re-establish it at the worker boundary from a trusted Python constant:
+You can also re-establish it at the worker boundary from a trusted Python constant:
 
 ```python
 from concurrent.futures import ThreadPoolExecutor

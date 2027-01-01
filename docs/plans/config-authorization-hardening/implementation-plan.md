@@ -1,12 +1,13 @@
 ---
 plan_key: config-authorization-hardening
 slice_convention: hierarchical-v1
-slice_inventory: {"executable": false, "path": "slices.json", "sha256": "f25cdd1f5eb89a8d8a5c780595e5670890b5d3807dc1f94673ee7607e8f2b23b"}
+slice_inventory: {"executable": false, "path": "slices.json", "sha256": "650a02d82306fa921c0e5bdba0f4289b86911164990dfe4a371b3afda608b883"}
 ---
 
 # Config authorization hardening: implementation plan
 
-Status: the owner approved this plan on 2026-12-31. No slice is implemented yet.
+Status: the owner approved this plan on 2026-12-31, and changed the rule for threads
+(slice 3) on 2027-01-01.
 
 This plan gives the engineering for the approved [requirements](requirements.md) and
 [high-level design](high-level-design.md). The [slice inventory](slices.json) is the only
@@ -55,40 +56,36 @@ Requests are shown with `repr`, with at most 200 characters each.
 `--info authorization` runs after the policy is set and before any config source or plugin
 is loaded.
 
-### Sessions (slice 3)
+### Scopes (slice 3)
 
-`_Session` holds the policy, the process id, the snapshots of Hydra's registries, and what
-it must restore. `_SESSIONS` is the list of open sessions. `_SESSION_LOCK` is re-entrant,
-covers opening and closing, and is renewed in a forked child. A forked child keeps the
-sessions of its parent for the steps below, and never restores or closes them.
+The context variable `_SCOPES` holds a tuple of `_Scope` values, outermost first. A block
+holds the values that it sets. A session and a job hold a complete policy. Each scope also
+holds the plugin classes that were registered in it. `_effective_policy()` starts from the
+defaults and the classes that were registered without a scope, and applies the scopes in
+order. A complete policy replaces what is before it.
 
-The context variable `_CONTEXT` holds the policy of the context, and whether the context
-chose it or got it by first use. Every check calls `_policy_for_check()`:
+The scope of a session or a job refers to one object, which all contexts share. Ending it
+marks that object. `_effective_policy()` ignores marked scopes, so an end in one context
+counts in all of them. A block has no such mark: a copy of it stays until its own context
+leaves it or ends.
 
-1. A chosen policy is returned.
-2. Otherwise the policies of the open sessions are compared, without registered classes.
-   When they differ from each other, or from the stored policy, it raises. Registered
-   classes count only for the context or session that registered them.
-3. Otherwise a stored policy is returned, also when no session is open.
-4. Otherwise the policy of the open session is stored and returned.
-5. Otherwise, with no open session and nothing stored, it returns the default policy, and
-   stores nothing.
+Leaving a block removes it, also when blocks end out of order. It is an error to leave a
+block that is not active in the context. A session can end from any context.
 
-A session or a block starts from the result of steps 1 to 5. When step 2 raises, a session
-cannot open, and a block starts from `strict()`.
+A session captures `_effective_policy()` when it opens. `GlobalHydra` refers to its
+session. `clear()` ends the session of an initializer, and never that of `hydra.main()`. A
+restore of Hydra's state that removes the initialized `GlobalHydra` does the same.
+`compose()` puts the scope of the session below the scopes of the context when it is
+missing there.
 
-`with policy:` stores the chosen policy and restores the previous state on exit, also when
-blocks end out of order. Closing a session restores its snapshots. When a newer session is
-still open, that session takes over the restore.
+`authorization_worker_context(bootstrap)` opens the scope of a job before the job restores
+Hydra's state. The bootstrap has the whole policy, with resolved entries, and the selected
+plugin classes. A restore of the state without this context raises when a list is checked.
 
-A class that trusted code registers is added to the session, or to the block of the
-context. While config is loaded, grants and registrations are refused in checked
-operation, also from another thread. Hydra's functions that open a session, make a grant,
-or register a plugin are never accepted as a config target.
-
-A worker job calls `authorization_worker_context(bootstrap)` before it restores Hydra's
-state. The bootstrap has the whole policy, with resolved entries, and the selected plugin
-classes. A restore of the state without this context raises when a list is checked.
+While config is loaded, the loading context cannot enter or leave a scope, open or clear a
+session, or, when something is checked, register a class. Other threads are not covered:
+they cannot change the scopes of the loading context. Hydra's functions that open a
+session, make a grant, or register a plugin are never accepted as a config target.
 
 ### Config sources (slice 4)
 
@@ -204,10 +201,9 @@ Review found these defects in #3612 to #3651 against the base requirements.
 | A config folder or an installation made of links does not work. | 1 |
 | Long or special text from a config is not limited in messages. | 2 |
 | Clearing `GlobalHydra`, restoring state or leaving a block out of order can lose a policy. | 3 |
-| A thread of a worker job does not get the policy of the job. | 3 |
 | A plugin class of the main script does not work in a multiprocessing worker. | 3 |
 | Config can select functions that control Hydra. | 3 |
-| The guard against grants during config loading misses other threads and `with` exits. | 3 |
+| The guard against grants during config loading misses `with` exits. | 3 |
 | Registration while a source is imported fails when nothing is checked. | 3 |
 | A refusal names only the first source. | 4 |
 | A rerun ignores a typed `hydra.searchpath`. | 4 |
@@ -245,14 +241,12 @@ included. Tests are separate. Documentation, news and design files do not count.
 |---:|---:|---:|
 | 1 | 50–100 | 150–250 |
 | 2 | 300–450 | 250–400 |
-| 3 | 380–580 | 400–650 |
+| 3 | 200–350 | 350–600 |
 | 4 | 280–450 | 350–550 |
 | 5 | 330–480 | 350–550 |
 | 6 | 280–420 | 400–600 |
 | 7 | 350–500 | 550–850 |
-| **Total** | **1,970–2,980** | **2,450–3,850** |
+| **Total** | **1,790–2,750** | **2,400–3,800** |
 
 Basis: the parked code has about 2,330 production lines for the same scope, measured in the
-same way. The upper ends allow for the new session rules and for the full table of tests.
-Slice 3 is the least certain one. When its work passes 650 lines, stop and move the transport
-to workers into its own slice.
+same way. The upper ends allow for the full table of tests.

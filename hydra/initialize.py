@@ -3,7 +3,7 @@ import os
 from typing import Any, Sequence
 
 from hydra import version
-from hydra._internal.authorization import _InitializationFrame, _policy_scope
+from hydra._internal.authorization import _InitializationSession, _policy_scope
 from hydra._internal.deprecation_warning import deprecation_warning
 from hydra._internal.hydra import Hydra
 from hydra._internal.utils import (
@@ -50,7 +50,7 @@ class initialize:
         # The explicit policy is active before the session captures its policy.
         with (
             _policy_scope(authorization),
-            _InitializationFrame() as self._initialization_frame,
+            _InitializationSession() as self._session,
         ):
             version.setbase(version_base)
 
@@ -73,7 +73,7 @@ class initialize:
     def __enter__(self, *args: Any, **kwargs: Any) -> None: ...
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        self._initialization_frame.close()
+        self._session.close()
 
     def __repr__(self) -> str:
         return "hydra.initialize()"
@@ -98,7 +98,7 @@ class initialize_config_module:
     ):
         with (
             _policy_scope(authorization),
-            _InitializationFrame() as self._initialization_frame,
+            _InitializationSession() as self._session,
         ):
             version.setbase(version_base)
 
@@ -112,7 +112,7 @@ class initialize_config_module:
     def __enter__(self, *args: Any, **kwargs: Any) -> None: ...
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        self._initialization_frame.close()
+        self._session.close()
 
     def __repr__(self) -> str:
         return "hydra.initialize_config_module()"
@@ -137,7 +137,7 @@ class initialize_config_dir:
     ) -> None:
         with (
             _policy_scope(authorization),
-            _InitializationFrame() as self._initialization_frame,
+            _InitializationSession() as self._session,
         ):
             version.setbase(version_base)
 
@@ -154,7 +154,7 @@ class initialize_config_dir:
     def __enter__(self, *args: Any, **kwargs: Any) -> None: ...
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        self._initialization_frame.close()
+        self._session.close()
 
     def __repr__(self) -> str:
         return "hydra.initialize_config_dir()"

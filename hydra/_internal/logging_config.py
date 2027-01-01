@@ -85,7 +85,7 @@ class HydraDictConfigurator(logging.config.DictConfigurator):
             None
             if execution_whitelist is UNSAFE_DISABLE_EXECUTION_CHECKS
             else _validated_execution_policy(
-                "85c0747316c76e164ba2b22a8e94be9f11559040753b688e26b303e7c677dbed"
+                "3fecc3e802c760494da9c6ed6ab0fc4bf180acb63bb974ff185f054cc6256d5e"
             )
         )
         self._resolved_targets: dict[str, Any] = {}

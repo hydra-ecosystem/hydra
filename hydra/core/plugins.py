@@ -16,17 +16,21 @@ from typing import Any, Callable
 from omegaconf import DictConfig
 
 from hydra._internal.authorization import (
+    _CONFIG_LOAD_GUARD,
     _GRANT_FIELDS,
     LEGACY,
     _AuthorizationBootstrap,
-    _bootstrap_required,
+    _checks_anything,
+    _class_names,
+    _comparable,
     _effective_policy,
-    _grant_in_active_frame,
+    _grant_registration,
     _is_unlisted,
     _permission_message,
     _registration_scopes,
     _reject_in_config_load,
     _report,
+    _resolved,
 )
 from hydra._internal.execution_policy import _trusted_internal_target
 from hydra._internal.sources_registry import SourcesRegistry
@@ -297,7 +301,7 @@ class Plugins(metaclass=Singleton):
         plugins = found if isinstance(found, Plugins) else None
         baseline = tuple(plugins._baseline_grants) if plugins is not None else ()
         policy = _effective_policy(baseline)
-        if not _bootstrap_required(policy):
+        if not _checks_anything(policy):
             # The old contract carries no classes, so none need to pickle.
             return _AuthorizationBootstrap(policy._replace(registered_plugins=()), None)
         selection = None
@@ -305,13 +309,14 @@ class Plugins(metaclass=Singleton):
             granted = policy.granted("allowed_plugins")
             if all(s in plugins._selection for s in granted):
                 selection = tuple((s, plugins._selection[s]) for s in granted)
-        return _AuthorizationBootstrap(policy, selection)
+        return _AuthorizationBootstrap(_resolved(policy), selection)
 
     def _adopt(self, bootstrap: Any) -> None:
         """Use the parent's resolved classes; a worker never re-resolves names."""
-        if bootstrap is None or not _bootstrap_required(bootstrap.policy):
+        if bootstrap is None or not _checks_anything(bootstrap.policy):
             return
-        policy = bootstrap.policy
+        # A class of the main script can arrive as two copies; use the permitted one.
+        policy = _effective_policy(tuple(self._baseline_grants))
         self._explicit_plugins = list(policy.registered_plugins)
         if bootstrap.selection is None:
             return  # Discovered lazily under the installed policy.
@@ -325,7 +330,9 @@ class Plugins(metaclass=Singleton):
         Call Plugins.instance().register(MyPlugin) to manually register a plugin class.
         Inside an authorization scope the class is authorized only for that scope.
         """
-        _reject_in_config_load("register a plugin")
+        loading = bool(_CONFIG_LOAD_GUARD.get())
+        if _checks_anything(_effective_policy()):
+            _reject_in_config_load("register a plugin")
         if not _is_concrete_plugin_type(clazz):
             raise ValueError("Not a valid Hydra Plugin")
         # A narrower scope that the module entered itself ends its registrations.
@@ -337,12 +344,11 @@ class Plugins(metaclass=Singleton):
                 recorded.append(clazz)
         if clazz not in self._explicit_plugins:
             self._explicit_plugins.append(clazz)
-        if importing and _loads_all(_effective_policy()):
+        if (importing or loading) and _loads_all(_effective_policy()):
             # No plugin was selected, so a later checked policy must not inherit this.
             pass
-        elif not _grant_in_active_frame(clazz):
-            granted = _effective_policy(tuple(self._baseline_grants))
-            if not any(clazz is c for c in granted.registered_plugins):
+        elif not _grant_registration(clazz):
+            if not any(clazz is c for c in self._baseline_grants):
                 self._baseline_grants.append(clazz)
         self._register(clazz)
 
@@ -416,11 +422,16 @@ class Plugins(metaclass=Singleton):
         launcher = self._instantiate(config.hydra.launcher)
         assert isinstance(launcher, Launcher)
         policy = self._current_policy()
-        if _bootstrap_required(policy):
+        if _checks_anything(policy):
             bootstrap = hydra_context.authorization_bootstrap
             if not launcher.supports_authorization_bootstrap:
                 problem = f"launcher '{type(launcher).__name__}' does not declare it"
-            elif bootstrap is None or bootstrap.policy != policy:
+            elif (
+                bootstrap is None
+                or _comparable(bootstrap.policy) != _comparable(policy)
+                or _class_names(bootstrap.policy.registered_plugins)
+                != _class_names(policy.registered_plugins)
+            ):
                 problem = "the launch context is missing the current policy"
             else:
                 problem = None
