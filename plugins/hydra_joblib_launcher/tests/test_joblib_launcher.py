@@ -1,4 +1,5 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
+import copy
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,8 +17,9 @@ from hydra.test_utils.test_utils import (
     chdir_plugin_root,
     run_python_script,
 )
+from joblib.externals.loky import get_reusable_executor  # type: ignore
 from omegaconf import OmegaConf
-from pytest import mark, raises
+from pytest import fixture, mark, raises
 
 from hydra_plugins.hydra_joblib_launcher import _core
 from hydra_plugins.hydra_joblib_launcher.joblib_launcher import JoblibLauncher
@@ -43,7 +45,11 @@ class TestJoblibLauncher(LauncherTestSuite):
     Run the Launcher test suite on this launcher.
     """
 
-    pass
+    @fixture(autouse=True)
+    def fresh_workers(self, request: Any) -> None:
+        # Reused loky workers predate the scan sentinel on sys.path.
+        if request.node.originalname == "test_worker_authorization_policy":
+            get_reusable_executor().shutdown(wait=True, kill_workers=True)
 
 
 @mark.parametrize(
@@ -349,3 +355,41 @@ def test_example_app_launcher_overrides(
         overrides=[overrides],
     ) as sweep:
         assert sweep.returns is not None and len(sweep.returns[0]) == 1
+
+
+@mark.usefixtures("hydra_restore_singletons")
+@mark.parametrize("fail", [False, True])
+def test_reused_worker_restores_state_after_job(monkeypatch: Any, fail: bool) -> None:
+    from hydra._internal.authorization import AuthorizationPolicy
+    from hydra.core.singleton import Singleton
+    from hydra.types import HydraContext
+
+    Singleton._instances.pop(Plugins, None)
+    with AuthorizationPolicy(plugins=[], legacy_plugin_discovery=False):
+        Plugins.instance().discover()
+        state = copy.deepcopy(Singleton.get_state())
+        context = HydraContext(config_loader=cast(Any, None), callbacks=cast(Any, None))
+    # The worker runs outside the caller's policy, as a reused process would.
+    instances = Singleton._instances
+
+    def job(*args: Any) -> str:
+        # set_state refuses a restricted snapshot unless the policy is installed.
+        Singleton.set_state(args[-1])
+        assert Singleton._instances is not instances
+        if fail:
+            raise RuntimeError("job failed")
+        return "done"
+
+    monkeypatch.setattr(_core, "_execute_job", job)
+
+    def run() -> Any:
+        return _core.execute_job(
+            0, [], context, cast(Any, None), CallableTask(), 0, state, False
+        )
+
+    if fail:
+        with raises(RuntimeError, match="job failed"):
+            run()
+    else:
+        assert run() == "done"
+    assert Singleton._instances is instances

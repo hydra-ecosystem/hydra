@@ -16,6 +16,8 @@ from omegaconf import DictConfig
 from hydra._internal.authorization import (
     LEGACY,
     UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+    _AuthorizationBootstrap,
+    _bootstrap_required,
     _effective_policy,
     _grant_in_active_frame,
     _reject_in_config_load,
@@ -82,7 +84,8 @@ class Plugins(metaclass=Singleton):
         discovered = self._discovery_policy
         if discovered is None:
             self._initialize()
-            return policy
+            # Plugin modules imported by discovery may have registered classes.
+            return _effective_policy(tuple(self._baseline_grants))
         if policy.legacy_plugin_discovery != discovered.legacy_plugin_discovery:
             missing = "a changed legacy_plugin_discovery setting"
         elif (_loads_all(policy) and not _loads_all(discovered)) or (
@@ -215,10 +218,44 @@ class Plugins(metaclass=Singleton):
             if defining is not None:
                 selection.setdefault(defining, clazz)
         self._selection = {k: v for k, v in selection.items() if k not in ambiguous}
+        self._rebuild(scanned_plugins)
+        self._discovery_policy = policy
+
+    def _rebuild(self, classes: list[type[Plugin]]) -> None:
+        # Scheme registrations from an earlier discovery must not survive it.
+        SourcesRegistry.instance().types = {}
         self.plugin_type_to_subclass_list = defaultdict(list)
         self.class_name_to_class = {}
-        for clazz in scanned_plugins + self._explicit_plugins:
+        for clazz in classes + self._explicit_plugins:
             self._register(clazz)
+
+    @staticmethod
+    def _worker_bootstrap() -> _AuthorizationBootstrap:
+        """Passively capture the policy and resolved selection for workers."""
+        found = Singleton._instances.get(Plugins)
+        plugins = found if isinstance(found, Plugins) else None
+        baseline = tuple(plugins._baseline_grants) if plugins is not None else ()
+        policy = _effective_policy(baseline)
+        if not _bootstrap_required(policy):
+            # The old contract carries no classes, so none need to pickle.
+            return _AuthorizationBootstrap(policy._replace(registered_plugins=()), None)
+        selection = None
+        if plugins is not None and not _loads_all(policy):
+            if all(s in plugins._selection for s in policy.plugins):
+                selection = tuple((s, plugins._selection[s]) for s in policy.plugins)
+        return _AuthorizationBootstrap(policy, selection)
+
+    def _adopt(self, bootstrap: Any) -> None:
+        """Use the parent's resolved classes; a worker never re-resolves names."""
+        if bootstrap is None or not _bootstrap_required(bootstrap.policy):
+            return
+        policy = bootstrap.policy
+        self._explicit_plugins = list(policy.registered_plugins)
+        if bootstrap.selection is None:
+            return  # Discovered lazily under the installed policy.
+        self._selection = dict(bootstrap.selection)
+        self._rebuild(self._core_plugins + list(self._selection.values()))
+        self.stats = ScanStats()
         self._discovery_policy = policy
 
     def register(self, clazz: type[Plugin]) -> None:
@@ -306,6 +343,20 @@ class Plugins(metaclass=Singleton):
 
         launcher = self._instantiate(config.hydra.launcher)
         assert isinstance(launcher, Launcher)
+        policy = self._current_policy()
+        if _bootstrap_required(policy):
+            bootstrap = hydra_context.authorization_bootstrap
+            if not launcher.supports_authorization_bootstrap:
+                problem = f"launcher '{type(launcher).__name__}' does not declare it"
+            elif bootstrap is None or bootstrap.policy != policy:
+                problem = "the launch context is missing the current policy"
+            else:
+                problem = None
+            if problem is not None:
+                raise HydraException(
+                    "The active authorization policy requires launcher support for "
+                    f"worker authorization bootstrap, but {problem}. See {_LAUNCHER_GUIDE}"
+                )
         launcher.setup(
             hydra_context=hydra_context, task_function=task_function, config=config
         )
@@ -413,6 +464,9 @@ class Plugins(metaclass=Singleton):
 
 
 _PLUGIN_GUIDE = "https://hydra.cc/docs/upgrades/1.3_to_1.4/plugin_discovery/"
+_LAUNCHER_GUIDE = (
+    "https://hydra.cc/docs/advanced/plugins/develop/#launcher-worker-authorization"
+)
 
 
 def _loads_all(policy: Any) -> bool:
@@ -463,7 +517,8 @@ def _resolve_selectors(selectors: Any, installed: Any) -> list[tuple[str, EntryP
     for selector in selectors:
         if ":" in selector:
             module, _, attr = selector.partition(":")
-            if not all(module.split(".")) or not all(attr.split(".")):
+            parts = module.split(".") + attr.split(".")
+            if not all(part.isidentifier() for part in parts):
                 raise HydraException(
                     f"Invalid plugin selector '{selector}': expected an entry-point "
                     "name or module:attribute"

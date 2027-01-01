@@ -6,6 +6,7 @@ Common test functions testing launchers
 import copy
 import os
 import re
+import sys
 import traceback
 from pathlib import Path
 from typing import Any, Callable
@@ -14,12 +15,40 @@ from omegaconf import DictConfig, OmegaConf
 from pytest import mark, param, raises
 
 from hydra import TaskFunction
+from hydra._internal._locate import _locate
+from hydra._internal.authorization import (
+    _AUTHORIZATION_FRAMES,
+    LEGACY,
+    AuthorizationPolicy,
+    _effective_policy,
+)
+from hydra.core.config_store import ConfigStore
+from hydra.core.plugins import Plugins
+from hydra.core.singleton import Singleton
 from hydra.errors import HydraException
 from hydra.test_utils.test_utils import (
     TSweepRunner,
     integration_test,
     verify_dir_outputs,
 )
+
+_SCAN_SENTINEL = "worker_scan_sentinel"
+
+
+def _report_worker_policy(_: DictConfig) -> Any:
+    policy = _effective_policy()
+    scanned = f"hydra_plugins.{_SCAN_SENTINEL}" in sys.modules
+    return policy.plugins, policy.legacy_plugin_discovery, scanned
+
+
+def _fail_in_worker(_: DictConfig) -> Any:
+    raise RuntimeError("worker failure")
+
+
+def _plugin_selector(group: str, name: str) -> tuple[str, Any]:
+    path = ConfigStore.instance().load(f"{group}/{name}.yaml").node._target_
+    module, _, attr = path.rpartition(".")
+    return f"{module}:{attr}", _locate(path)
 
 
 @mark.usefixtures("hydra_restore_singletons")
@@ -290,6 +319,92 @@ class LauncherTestSuite:
             job_ret = sweep.returns[0]
             assert len(job_ret) == 1
             assert job_ret[0].return_value == "foo"
+
+    @mark.parametrize("checked", [True, False], ids=["checked", "legacy-no-scan"])
+    @mark.parametrize("fail", [False, True], ids=["ok", "fail"])
+    def test_worker_authorization_policy(
+        self,
+        hydra_sweep_runner: TSweepRunner,
+        launcher_name: str,
+        overrides: list[str],
+        tmpdir: Path,
+        tmp_path_factory: Any,
+        monkeypatch: Any,
+        checked: bool,
+        fail: bool,
+    ) -> None:
+        selector, launcher_class = _plugin_selector("hydra/launcher", launcher_name)
+        # Select the plugins under test; everything else stays unselected.
+        under_test = [(selector, launcher_class)] + [
+            _plugin_selector(group, name)
+            for group, _, name in (o.partition("=") for o in overrides)
+            if group == "hydra/sweeper"
+        ]
+        selectors = [s for s, _ in under_test]
+        # A namespace scan in a worker imports this module, which leaves a marker.
+        # It lives outside the sweep directory, which the sweep runner deletes.
+        sentinel_root = tmp_path_factory.mktemp("worker_scan")
+        (sentinel_root / "hydra_plugins").mkdir()
+        marker = sentinel_root / "scanned"
+        sentinel = sentinel_root / "hydra_plugins" / f"{_SCAN_SENTINEL}.py"
+        sentinel.write_text(f"open({str(marker)!r}, 'w').close()\n")
+        monkeypatch.syspath_prepend(str(sentinel_root))
+        pythonpath = os.environ.get("PYTHONPATH")
+        monkeypatch.setenv(
+            "PYTHONPATH",
+            os.pathsep.join(
+                [str(sentinel_root)] + ([pythonpath] if pythonpath else [])
+            ),
+        )
+        sweep = hydra_sweep_runner(
+            calling_file=None,
+            calling_module="hydra.test_utils.a_module",
+            task_function=_fail_in_worker if fail else _report_worker_policy,
+            config_path="configs",
+            config_name="compose.yaml",
+            overrides=["hydra/launcher=" + launcher_name, "+a=0,1"] + overrides,
+            temp_dir=tmpdir,
+        )
+        policy = (
+            AuthorizationPolicy(plugins=selectors, legacy_plugin_discovery=False)
+            if checked
+            else AuthorizationPolicy(legacy_plugin_discovery=False)
+        )
+        # Discover afresh under the policy; hydra_restore_singletons restores it.
+        Singleton._instances.pop(Plugins, None)
+        with policy:
+            if not checked:
+                # Without a scan, a namespace-only plugin needs a trusted registration.
+                for _, clazz in under_test:
+                    Plugins.instance().register(clazz)
+            frames = _AUTHORIZATION_FRAMES.get()
+            instances = Singleton._instances
+            if not launcher_class.supports_authorization_bootstrap:
+                # Unsupported launchers are refused before any job is dispatched.
+                with raises(HydraException, match="worker authorization bootstrap"):
+                    with sweep:
+                        pass
+                return
+            try:
+                with sweep:
+                    pass
+            except RuntimeError as error:
+                assert fail and str(error) == "worker failure"
+            else:
+                assert sweep.returns is not None
+                returns = sweep.returns[0]
+                assert len(returns) == 2
+                expected = tuple(selectors) if checked else LEGACY
+                for ret in returns:
+                    if fail:
+                        with raises(RuntimeError, match="worker failure"):
+                            ret.return_value
+                    else:
+                        assert ret.return_value == (expected, False, False)
+            # After success or failure the caller's scope is intact.
+            assert _AUTHORIZATION_FRAMES.get() == frames
+            assert Singleton._instances is instances
+        assert not marker.exists(), "a worker scanned the hydra_plugins namespace"
 
 
 @mark.usefixtures("hydra_restore_singletons")

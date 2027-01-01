@@ -13,6 +13,8 @@ log = logging.getLogger(__name__)
 
 
 class JoblibLauncher(Launcher):
+    supports_authorization_bootstrap = True
+
     def __init__(self, **kwargs: Any) -> None:
         """Joblib Launcher
 

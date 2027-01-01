@@ -413,6 +413,85 @@ def _authorize_source(element: Any) -> None:
     )
 
 
+class _AuthorizationBootstrap(NamedTuple):
+    """Trusted policy a launcher carries to its workers, separate from job config."""
+
+    policy: _EffectivePolicy
+    # Selector -> class resolved in the parent; None means the worker discovers.
+    selection: tuple[tuple[str, Any], ...] | None
+
+
+def _bootstrap_required(policy: _EffectivePolicy) -> bool:
+    """Only an all-LEGACY policy with namespace scanning allowed keeps the old contract."""
+    return policy.legacy_plugin_discovery is False or any(
+        value is not LEGACY
+        for value in (
+            policy.allowed_search_path_entries,
+            policy.plugins,
+            policy.execution_whitelist,
+        )
+    )
+
+
+def _replacing(value: Any) -> Any:
+    if value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return value
+    return _Replace(value)
+
+
+@contextmanager
+def authorization_worker_context(bootstrap: Any) -> Iterator[None]:
+    """
+    Install the parent's authorization policy before a worker restores Hydra state.
+
+    Enter it around each job, before Singleton.set_state(), discovery, sweep
+    composition and logging setup. On exit the worker's previous policy, singleton
+    instances and resolvers are restored, so a reused worker keeps no job state.
+    """
+    from omegaconf.basecontainer import BaseContainer
+
+    from hydra.core.singleton import Singleton
+
+    instances, resolvers = Singleton._instances, BaseContainer._resolvers
+    token = None
+    if bootstrap is not None:
+        policy = bootstrap.policy
+        delta = _Delta(
+            _replacing(policy.allowed_search_path_entries),
+            _replacing(policy.plugins),
+            _replacing(policy.execution_whitelist),
+            policy.legacy_plugin_discovery,
+        )
+        frame = _Frame(_ActivationId(), delta, policy.registered_plugins, True)
+        token = _AUTHORIZATION_FRAMES.set((*_AUTHORIZATION_FRAMES.get(), frame))
+    try:
+        yield
+    finally:
+        if token is not None:
+            _AUTHORIZATION_FRAMES.reset(token)
+        Singleton._instances, BaseContainer._resolvers = instances, resolvers
+
+
+def _check_restored_bootstrap(bootstrap: Any) -> None:
+    """Refuse a restricted singleton snapshot whose policy is not installed."""
+    if bootstrap is None or not _bootstrap_required(bootstrap.policy):
+        return
+    from hydra.core.plugins import Plugins
+
+    # The active policy as Plugins computes it, including baseline grants.
+    active, expected = Plugins._worker_bootstrap().policy, bootstrap.policy
+    # In-process workers see outer-scope registrations twice; compare them as sets.
+    if active._replace(registered_plugins=()) != expected._replace(
+        registered_plugins=()
+    ) or {id(c) for c in active.registered_plugins} != {
+        id(c) for c in expected.registered_plugins
+    }:
+        raise HydraException(
+            "Restoring Hydra state for a restricted authorization policy requires "
+            "the launcher to enter authorization_worker_context() first"
+        )
+
+
 class _InitializationFrame:
     """Restore Hydra-owned registry state without copying application objects."""
 

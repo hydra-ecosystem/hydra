@@ -8,7 +8,7 @@ import os
 import pickle
 import re
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -121,7 +121,13 @@ def run_job(
     # Imported lazily because execution_policy's resolver imports core.utils.
     from hydra._internal.execution_policy import execution_whitelist
 
-    with execution_whitelist(hydra_context.execution_whitelist, reset=True):
+    # A context without a transported whitelist inherits the active policy.
+    policy = (
+        nullcontext()
+        if hydra_context.execution_whitelist is None
+        else execution_whitelist(hydra_context.execution_whitelist, reset=True)
+    )
+    with policy:
         return _run_job(
             task_function=task_function,
             config=config,
