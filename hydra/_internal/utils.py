@@ -207,6 +207,7 @@ def create_config_search_path(search_path_dir: str | None) -> ConfigSearchPath:
 
 
 def create_config_search_path_from_sources(sources: Sequence[str]) -> ConfigSearchPath:
+    from hydra._internal.authorization import _declare_hook_changes, _declare_source
     from hydra.core.plugins import Plugins
     from hydra.plugins.search_path_plugin import SearchPathPlugin
 
@@ -215,14 +216,19 @@ def create_config_search_path_from_sources(sources: Sequence[str]) -> ConfigSear
 
     for source in sources:
         search_path.append("main", source)
+    for element in search_path.get_path():
+        _declare_source(element, "initializer")
 
     search_path_plugins = Plugins.instance().discover(SearchPathPlugin)
     for spp in search_path_plugins:
         plugin = spp()
         assert isinstance(plugin, SearchPathPlugin)
         plugin.manipulate_search_path(search_path)
+        # Authorized hooks declare the entries they add or change.
+        _declare_hook_changes(search_path.get_path())
 
     search_path.append("schema", "structured://")
+    _declare_source(search_path.get_path()[-1], "initializer")
 
     return search_path
 
@@ -530,11 +536,18 @@ def _run_hydra(
                 raise SearchPathException(
                     f"Additional config directory '{abs_config_dir}' not found"
                 )
+            path = f"file://{abs_config_dir}"
             search_path.prepend(
                 provider="command-line",
-                path=f"file://{abs_config_dir}",
+                path=path,
                 anchor=SearchPathQuery(provider="schema"),
             )
+            from hydra._internal.authorization import _declare_source
+
+            # --config-dir is a trusted invocation input.
+            for element in search_path.get_path():
+                if element.provider == "command-line" and element.path == path:
+                    _declare_source(element, "invocation")
 
     run_and_report(add_conf_dir)
     hydra = run_and_report(

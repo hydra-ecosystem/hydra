@@ -3608,20 +3608,27 @@ def _policy(**fields: Any) -> AuthorizationPolicy:
     return AuthorizationPolicy(**fields)
 
 
+def _grants(field: str, *names: str) -> tuple[str, ...]:
+    """Expected stored grants: source entries are kept as canonical source keys."""
+    if field == "allowed_search_path_entries":
+        return tuple(authorization._source_key(name) for name in names)
+    return names
+
+
 @mark.parametrize("field", _AUTHORIZATION_FIELDS)
 def test_authorization_lists_add_and_replace_one_category(field: str) -> None:
     other = next(name for name in _AUTHORIZATION_FIELDS if name != field)
     with _policy(**{field: ["a.b", "c.d"], other: ["x.y"]}):
         with _policy(**{field: ["e.f", "a.b"]}):
-            assert _active(field) == ("a.b", "c.d", "e.f")
+            assert _active(field) == _grants(field, "a.b", "c.d", "e.f")
             with _policy(**{field: []}):
-                assert _active(field) == ("a.b", "c.d", "e.f")
+                assert _active(field) == _grants(field, "a.b", "c.d", "e.f")
             with _policy(**{field: authorization.replace([])}):
                 assert _active(field) == ()
-                assert _active(other) == ("x.y",)
+                assert _active(other) == _grants(other, "x.y")
             with _policy(**{field: authorization.replace(["g.h"])}):
-                assert _active(field) == ("g.h",)
-        assert _active(field) == ("a.b", "c.d")
+                assert _active(field) == _grants(field, "g.h")
+        assert _active(field) == _grants(field, "a.b", "c.d")
     assert _active(field) is authorization.LEGACY
 
 
@@ -3644,7 +3651,7 @@ def test_authorization_unsafe_value_follows_category_rules(field: str) -> None:
         with _policy(**{field: None}):
             assert _active(field) is unsafe
         with _policy(**{field: authorization.replace(["a.b"])}):
-            assert _active(field) == ("a.b",)
+            assert _active(field) == _grants(field, "a.b")
     assert _active(field) is authorization.LEGACY
 
 
@@ -7663,3 +7670,45 @@ def test_non_callable_mock_configuration_can_be_authorized(
         _execution_whitelist_=target,
     )
     assert not callable(result)
+
+
+def _activate_policy() -> int:
+    with AuthorizationPolicy(plugins=["x"]):
+        return 1
+
+
+@dataclass
+class _GrantsOnConversion:
+    _target_: str = "builtins.dict"
+    value: int = field(default_factory=_activate_policy)
+
+
+def test_instantiate_structured_conversion_cannot_grant() -> None:
+    from hydra.utils import instantiate
+
+    with raises(HydraException, match="while Hydra is loading configuration"):
+        instantiate(_GrantsOnConversion, _execution_whitelist_="builtins.dict")
+    # Authorized target execution is not config conversion.
+    with execution_whitelist(f"{__name__}._activate_policy"):
+        assert instantiate({"_target_": f"{__name__}._activate_policy"}) == 1
+
+
+@dataclass
+class _InnerGrants:
+    _target_: str = "builtins.dict"
+    v: int = field(default_factory=_activate_policy)
+
+
+@dataclass
+class _OuterWithOptionalInner:
+    _target_: str = "builtins.dict"
+    inner: _InnerGrants | None = None
+
+
+def test_instantiate_nested_conversion_cannot_grant() -> None:
+    from hydra.utils import instantiate
+
+    outer = OmegaConf.structured(_OuterWithOptionalInner)
+    # Merging the override expands the None-typed node and runs its factories.
+    with raises(HydraException, match="while Hydra is loading configuration"):
+        instantiate(outer, inner={"v": 2}, _execution_whitelist_="builtins.dict")

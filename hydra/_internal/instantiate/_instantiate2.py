@@ -28,6 +28,7 @@ from omegaconf._validation_context import _schema_validation
 from omegaconf.errors import InterpolationResolutionError
 from omegaconf.experimental import _validate
 
+from hydra._internal.authorization import _config_load_guard
 from hydra._internal.deprecation_warning import deprecation_warning
 from hydra._internal.execution_policy import (
     UNSAFE_DISABLE_EXECUTION_CHECKS,
@@ -463,13 +464,15 @@ def _instantiate_impl(
 
     kwargs = _prepare_input_container(kwargs)
 
-    # Structured Config always converted first to OmegaConf
+    # Structured Config always converted first to OmegaConf. Conversion may run
+    # dataclass default factories, so it runs under the config-load guard.
     if (
         is_structured_config(config)
         or isinstance(config, (dict, list))
         or type(config) is tuple
     ):
-        config = OmegaConf.structured(config)
+        with _config_load_guard():
+            config = OmegaConf.structured(config)
 
     if OmegaConf.is_dict(config):
         if use_config_isolation_default:
@@ -495,9 +498,11 @@ def _instantiate_impl(
             and not config._is_none()
             and not config._is_missing()
         ):
-            config = _copy_config_with_override_interpolations(
-                config, resolution_overrides
-            )
+            # Merging caller overrides may expand structured nodes (conversion).
+            with _config_load_guard():
+                config = _copy_config_with_override_interpolations(
+                    config, resolution_overrides
+                )
             if _ISOLATE_CONFIG_ARGUMENTS.get():
                 _resolve_isolated_config(config)
             return instantiate_node(
@@ -556,9 +561,11 @@ def _validate_override_types(config: DictConfig, overrides: ConfigOverlay) -> No
             return
         token = _schema_validation.set(True)
         try:
-            config = OmegaConf.structured(
-                cls, flags={"allow_objects": config._get_flag("allow_objects") is True}
-            )
+            with _config_load_guard():
+                config = OmegaConf.structured(
+                    cls,
+                    flags={"allow_objects": config._get_flag("allow_objects") is True},
+                )
         finally:
             _schema_validation.reset(token)
     supplied = {}
@@ -1013,16 +1020,17 @@ def _copy_config_with_override_interpolations(
         ref_type = copied_config._metadata.ref_type
         parent = copied_config._get_parent()
         key = copied_config._key()
-        copied_config = (
-            OmegaConf.structured(
-                ref_type,
-                flags={
-                    "allow_objects": copied_config._get_flag("allow_objects") is True
-                },
-            )
-            if is_structured_config(ref_type)
-            else OmegaConf.create({})
-        )
+        if is_structured_config(ref_type):
+            with _config_load_guard():
+                copied_config = OmegaConf.structured(
+                    ref_type,
+                    flags={
+                        "allow_objects": copied_config._get_flag("allow_objects")
+                        is True
+                    },
+                )
+        else:
+            copied_config = OmegaConf.create({})
         if parent is None:
             copied_root = copied_config
         else:
@@ -1108,11 +1116,11 @@ def instantiate_node(
         ref_type = node._metadata.ref_type
         parent = node._get_parent()
         key = node._key()
-        node = (
-            OmegaConf.structured(ref_type)
-            if is_structured_config(ref_type)
-            else OmegaConf.create({})
-        )
+        if is_structured_config(ref_type):
+            with _config_load_guard():
+                node = OmegaConf.structured(ref_type)
+        else:
+            node = OmegaConf.create({})
         node._set_parent(parent)
         node._set_key(key)
 
