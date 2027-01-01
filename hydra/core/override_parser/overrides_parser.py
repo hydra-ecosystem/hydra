@@ -67,7 +67,7 @@ class OverridesParser:
         tree = rule()
         ret = visitor.visit(tree)
         if isinstance(ret, Override):
-            ret.input_line = s
+            ret.input_line = str(s)  # OmegaConf accepts no subclass of str
         return ret
 
     def parse_override(self, s: str) -> Override:

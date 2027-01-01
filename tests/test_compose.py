@@ -1233,7 +1233,9 @@ def test_global_initializer_policy_outlives_its_constructor(
         # The constructor's context has exited; the session keeps its policy.
         with raises(ConfigCompositionException, match="need permission"):
             compose(config_name="config")
-        granted = AuthorizationPolicy(allowed_search_path_entries=[str(requested)])
+        granted = AuthorizationPolicy(
+            allowed_search_path_entries=[f"file://{requested}"]
+        )
         assert compose(config_name="config", authorization=granted).value == 1
     finally:
         GlobalHydra.instance().clear()
@@ -1314,7 +1316,7 @@ def test_legacy_source_warning_once_per_invocation(
         with initialize(
             config_search_path=[f"file://{tmp_path}"],
             authorization=AuthorizationPolicy(
-                allowed_search_path_entries=[str(tmp_path / "requested")]
+                allowed_search_path_entries=[f"file://{tmp_path / 'requested'}"]
             ),
         ):
             compose(config_name="config")

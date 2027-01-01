@@ -10,6 +10,7 @@ from omegaconf.errors import InterpolationResolutionError
 from pytest import fixture, mark, param, raises
 
 from hydra import __version__, version
+from hydra._internal.authorization import _mark_typed
 from hydra._internal.config_loader_impl import ConfigLoaderImpl
 from hydra._internal.utils import create_config_search_path
 from hydra.core.config_store import ConfigStore, ConfigStoreWithProvider
@@ -1168,17 +1169,24 @@ def source_configs(tmp_path: Any) -> Any:
 def _checked_sources() -> Any:
     from hydra._internal.authorization import AuthorizationPolicy, replace
 
-    return AuthorizationPolicy(allowed_search_path_entries=replace([]))
+    # The caller of these tests is trusted: only the text decides.
+    return AuthorizationPolicy(
+        allowed_search_path_entries=replace([]), authorize_from_overrides=True
+    )
 
 
-def test_literal_searchpath_override_authorizes_only_its_call(
+def test_typed_searchpath_override_authorizes_only_its_call(
     source_configs: Any,
 ) -> None:
     loader = ConfigLoaderImpl(create_config_search_path(str(source_configs)))
     selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
     with _checked_sources():
-        cfg = loader.load_configuration("plain", [selected, "+grp=opt"], RunMode.RUN)
+        typed = _mark_typed([selected, "+grp=opt"])
+        cfg = loader.load_configuration("plain", typed, RunMode.RUN)
         assert cfg.grp.extra == 1
+        assert type(cfg.hydra.overrides.hydra[0]) is str
+        with raises(ConfigCompositionException, match="need permission"):
+            loader.load_configuration("plain", [selected], RunMode.RUN)
         # The next call no longer sees the source: grp is a plain value now.
         later = loader.load_configuration("plain", ["+grp=opt"], RunMode.RUN)
         assert later.grp == "opt"
@@ -1204,10 +1212,10 @@ def test_config_derived_source_requests_cannot_grant(
             if case == "saved"
             else "hydra.searchpath=[${oc.env:EXTRA_SOURCE}]"
         )
-        # Saved values precede alias_start; an interpolated value is a literal
-        # invocation input whose entry still cannot grant.
+        # A typed text with an interpolation cannot grant either.
+        typed = [override] if case == "saved" else _mark_typed([override])
         alias_start = 1 if case == "saved" else 0
-        parsed = loader.parse_overrides("plain", [override], alias_start=alias_start)
+        parsed = loader.parse_overrides("plain", typed, alias_start=alias_start)
         return loader._load_configuration(
             "plain", [override], RunMode.RUN, True, True, False, False, parsed
         )
@@ -1239,10 +1247,11 @@ def test_sweep_recomposition_reuses_invocation_selections(source_configs: Any) -
     with _checked_sources():
         # The activated multirun controller selects the source literally.
         master = loader._load_configuration(
-            "plain", [selected], RunMode.MULTIRUN, True, True, False, True
+            "plain", _mark_typed([selected]), RunMode.MULTIRUN, True, True, False, True
         )
         # A Compose call inside a job neither clears nor extends that selection.
-        loader.load_configuration("plain", [f"hydra.searchpath=[{other}]"], RunMode.RUN)
+        typed = _mark_typed([f"hydra.searchpath=[{other}]"])
+        loader.load_configuration("plain", typed, RunMode.RUN)
         loader.load_configuration("plain", [], RunMode.RUN)
         assert sweep_job(master).grp.extra == 1
         with raises(ConfigCompositionException, match="need permission"):
@@ -1263,7 +1272,7 @@ def test_pkg_config_package_import_cannot_grant(
     package.mkdir()
     (package / "__init__.py").write_text(
         "from hydra._internal.authorization import AuthorizationPolicy\n"
-        "AuthorizationPolicy(allowed_search_path_entries=['x']).__enter__()\n"
+        "AuthorizationPolicy(allowed_search_path_entries=['pkg://x']).__enter__()\n"
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     loader = ConfigLoaderImpl(create_config_search_path("pkg://grants_on_import_pkg"))
@@ -1286,7 +1295,7 @@ def test_retained_selections_only_authorize_sweep_recomposition(
     selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
     with _checked_sources():
         loader._load_configuration(
-            "plain", [selected], RunMode.MULTIRUN, True, True, False, True
+            "plain", _mark_typed([selected]), RunMode.MULTIRUN, True, True, False, True
         )
         # requests.yaml asks for the same source from config: still a request.
         with raises(ConfigCompositionException, match="need permission"):
@@ -1306,7 +1315,7 @@ def test_malformed_literal_searchpath_reaches_the_gate(source_configs: Any) -> N
         loader.load_configuration("plain", [malformed], RunMode.RUN)
     with _checked_sources():
         with raises(ConfigCompositionException, match="Invalid config source"):
-            loader.load_configuration("plain", [malformed], RunMode.RUN)
+            loader.load_configuration("plain", _mark_typed([malformed]), RunMode.RUN)
 
 
 def test_config_searchpath_resolution_runs_under_the_guard(source_configs: Any) -> None:
@@ -1361,7 +1370,13 @@ def test_compose_nested_in_sweep_recomposition_gets_no_retained_selection(
         selected = f"hydra.searchpath=[{source_configs / 'extra'}]"
         with _checked_sources():
             master = loader._load_configuration(
-                "nested", [selected], RunMode.MULTIRUN, True, True, False, True
+                "nested",
+                _mark_typed([selected]),
+                RunMode.MULTIRUN,
+                True,
+                True,
+                False,
+                True,
             )
             outcomes.clear()
             loader.load_sweep_config(master, [])

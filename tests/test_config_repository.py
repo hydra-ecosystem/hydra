@@ -383,14 +383,14 @@ def test_declaration_marker_binds_its_current_uri() -> None:
 
     csp = _search_path("pkg://hydra.test_utils.configs")
     element = csp.get_path()[0]
-    _declare_source(element, "initializer")
+    _declare_source(element, "Python")
     with _checked_sources():
         ConfigRepository(copy.deepcopy(csp))
         element.path = "pkg://hydra.conf"
         with raises(ConfigCompositionException, match="need permission"):
             ConfigRepository(csp)
         forged = _search_path("pkg://hydra.conf").get_path()[0]
-        setattr(forged, _DECLARATION, ("pkg://hydra.conf", "initializer"))
+        setattr(forged, _DECLARATION, ("pkg://hydra.conf", "Python"))
         with raises(ConfigCompositionException, match="need permission"):
             ConfigRepository(_search_path_of(forged))
 
@@ -447,15 +447,15 @@ def test_config_module_import_cannot_register_plugins(
 
 
 def test_malformed_declared_source_stays_undeclared() -> None:
-    from hydra._internal.authorization import _declare_source, _is_declared
+    from hydra._internal.authorization import _declare_source, _declared_by
 
     element = _search_path("pkg://bad..name").get_path()[0]
-    _declare_source(element, "initializer")
-    assert not _is_declared(element)
+    _declare_source(element, "Python")
+    assert _declared_by(element) is None
     declared = _search_path("pkg://good").get_path()[0]
-    _declare_source(declared, "initializer")
+    _declare_source(declared, "Python")
     declared.path = "pkg://bad..name"
-    assert not _is_declared(declared)
+    assert _declared_by(declared) is None
 
 
 class _ScopedSource(FileConfigSource):
@@ -490,7 +490,7 @@ def test_declarations_are_refused_during_config_load_without_hooks(
     element = _search_path("pkg://hydra.conf").get_path()[0]
     with _config_load_guard():
         with raises(HydraException, match="Cannot declare a config source"):
-            _declare_source(element, "call")
+            _declare_source(element, "Python")
 
 
 def test_granted_file_spelling_must_resolve_to_its_key(
@@ -513,7 +513,9 @@ def test_granted_file_spelling_must_resolve_to_its_key(
         (trusted / "link").symlink_to(outside, target_is_directory=True)
     except OSError:
         skip("symlinks are unavailable")
-    granted = AuthorizationPolicy(allowed_search_path_entries=replace([str(trusted)]))
+    granted = AuthorizationPolicy(
+        allowed_search_path_entries=replace([f"file://{trusted}"])
+    )
     with granted:
         ConfigRepository(_search_path(str(trusted)))
         with raises(ConfigCompositionException, match="resolves outside"):

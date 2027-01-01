@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
 import os
+import sys
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -129,7 +130,7 @@ def _execution_entry(entry: str) -> str:
 # this table. A new list needs a row, a field in _Delta, and its check.
 _GRANT_FIELDS: dict[str, _GrantField] = {
     "allowed_search_path_entries": _GrantField(
-        lambda entry: _source_key(entry),
+        lambda entry: _source_entry(entry),
         "config sources that need permission",
         f"{_DOCS}/authorization/#config-sources",
     ),
@@ -144,6 +145,9 @@ _GRANT_FIELDS: dict[str, _GrantField] = {
         f"{_DOCS}/execution_whitelist/",
     ),
 }
+
+
+_SETTINGS = ("legacy_plugin_discovery", "authorize_from_overrides")
 
 
 def _is_unlisted(value: Any) -> bool:
@@ -203,6 +207,7 @@ class _Delta(NamedTuple):
     allowed_plugins: Any = None
     execution_whitelist: Any = None
     legacy_plugin_discovery: bool | None = None
+    authorize_from_overrides: bool | None = None
     # Trusted Plugins.register() class grants, only in an effective policy. A
     # replace() of allowed_plugins clears them.
     registered_plugins: tuple[Any, ...] = ()
@@ -250,8 +255,9 @@ def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
         field: _combine(getattr(policy, field), getattr(delta, field))
         for field in _GRANT_FIELDS
     }
-    if delta.legacy_plugin_discovery is not None:
-        changes["legacy_plugin_discovery"] = delta.legacy_plugin_discovery
+    for name in _SETTINGS:
+        if getattr(delta, name) is not None:
+            changes[name] = getattr(delta, name)
     if isinstance(delta.allowed_plugins, _Replace):
         changes["registered_plugins"] = ()
     return policy._replace(**changes)
@@ -415,10 +421,9 @@ def _describe_policy(policy: _EffectivePolicy) -> str:
         lines += [f"  {entry} ({origin})" for entry, origin in entries]
         if state == "checked" and not entries:
             lines.append("  nothing is allowed")
-    setting = policy.legacy_plugin_discovery
-    lines.append(
-        f"legacy_plugin_discovery: {'not set' if setting is None else setting}"
-    )
+    for name in _SETTINGS:
+        setting = getattr(policy, name)
+        lines.append(f"{name}: {'not set' if setting is None else setting}")
     return "\n".join(lines)
 
 
@@ -475,12 +480,15 @@ class AuthorizationPolicy(_Activation):
         allowed_plugins: Any = None,
         execution_whitelist: Any = None,
         legacy_plugin_discovery: bool | None = None,
+        authorize_from_overrides: bool | None = None,
     ) -> None:
-        if (
-            legacy_plugin_discovery is not None
-            and type(legacy_plugin_discovery) is not bool
-        ):
-            raise TypeError("legacy_plugin_discovery must be None or a bool")
+        settings = {
+            "legacy_plugin_discovery": legacy_plugin_discovery,
+            "authorize_from_overrides": authorize_from_overrides,
+        }
+        for name, setting in settings.items():
+            if setting is not None and type(setting) is not bool:
+                raise TypeError(f"{name} must be None or a bool")
         lists = {
             "allowed_search_path_entries": allowed_search_path_entries,
             "allowed_plugins": allowed_plugins,
@@ -489,7 +497,7 @@ class AuthorizationPolicy(_Activation):
         super().__init__(
             _Delta(
                 **{name: _normalize_field(name, v) for name, v in lists.items()},
-                legacy_plugin_discovery=legacy_plugin_discovery,
+                **settings,
             )
         )
 
@@ -580,21 +588,67 @@ def _source_key(path: str) -> str:
     return f"{scheme}://{body}"
 
 
+def _source_entry(entry: str) -> str:
+    """A source that a policy allows: a full URI, with caller:// resolved now."""
+
+    def invalid(reason: str) -> HydraException:
+        return HydraException(
+            f"Invalid allowed_search_path_entries entry {entry!r}: {reason}. "
+            f"See {_DOCS}/authorization/#config-sources"
+        )
+
+    scheme, _, body = entry.partition("://")
+    if not scheme or (not body and scheme != "caller"):
+        raise invalid("expected a full URI, such as pkg:// or caller://")
+    if scheme == "caller":
+        from hydra._internal.utils import compute_search_path_dir
+
+        if body.startswith(("/", "\\")) or os.path.isabs(body) or "://" in body:
+            raise invalid("expected a path relative to the file")
+        frame: Any = sys._getframe()
+        while frame is not None and frame.f_globals.get("__name__") == __name__:
+            frame = frame.f_back
+        file = frame.f_globals.get("__file__") if frame is not None else None
+        if file is None or not os.path.isfile(file):  # "<stdin>" is not a file
+            raise invalid("the policy is not created in a file")
+        return _source_key(f"file://{compute_search_path_dir(file, None, body or '.')}")
+    if scheme == "file" and not os.path.isabs(body):
+        raise invalid("expected an absolute path")
+    return _source_key(entry)
+
+
+# Where a source comes from. Anything without a declaration comes from a config.
+_PYTHON = "Python"  # the application, or a SearchPathPlugin that is authorized
+_OPTION = "option"  # --config-dir or --config-path
+_TYPED = "typed override"  # on the command line, or passed to compose()
+_OVERRIDE = "override"  # any other override text: a sweeper, an alias, a saved run
+
+
 class _Declaration(NamedTuple):
-    """Private trusted-declaration marker attached to a search-path element."""
+    """Private marker on a search-path element: who asks for this URI."""
 
     uri: str
     kind: str
 
 
-# Marks an override parsed from the real invocation (CLI or Compose arguments).
-_INVOCATION_OVERRIDE = object()
-_INVOCATION_MARKER = "_hydra_invocation"
 _DECLARATION = "_hydra_source_declaration"
 
 
+class _TypedOverride(str):
+    """Override text from the command line of hydra.main() or a compose() call."""
+
+
+def _mark_typed(overrides: Iterable[str]) -> list[str]:
+    """Mark overrides where a person or the caller entered them.
+
+    Text with an interpolation is not marked: a config or the environment can
+    decide what it means.
+    """
+    return [o if "${" in o else _TypedOverride(o) for o in overrides]
+
+
 def _declare_source(element: Any, kind: str) -> None:
-    """Record a trusted declaration for the element's current URI (internal use)."""
+    """Record who asks for the element's current URI (internal use)."""
     _reject_in_config_load("declare a config source")
     try:
         uri = _source_key(element.path)
@@ -607,46 +661,61 @@ def _declare_hook_changes(elements: Iterable[Any]) -> None:
     """Declare entries an authorized search-path hook added or changed."""
     _reject_in_config_load("declare a config source")
     for element in elements:
-        if not _is_declared(element):
-            _declare_source(element, "hook")
+        if _declared_by(element) is None:
+            _declare_source(element, _PYTHON)
 
 
-def _is_declared(element: Any) -> bool:
+def _declared_by(element: Any) -> str | None:
     marker = getattr(element, _DECLARATION, None)
     if type(marker) is not _Declaration:
-        return False
+        return None
     try:
-        return marker.uri == _source_key(element.path)
+        return marker.kind if marker.uri == _source_key(element.path) else None
     except ConfigCompositionException:
+        return None
+
+
+def _is_granted(element: Any, granted: Any) -> bool:
+    key = _source_key(element.path)
+    if key not in granted:
         return False
+    if key.startswith("file://"):
+        # A lexical match must name the directory the source really opens.
+        _, sep, body = element.path.partition("://")
+        spelled = os.path.realpath(body if sep else element.path)
+        if spelled != os.path.realpath(key[len("file://") :]):
+            raise ConfigCompositionException(
+                f"Config source '{element.path}' (provider={element.provider}) "
+                "resolves outside the granted location; spell it without '..' "
+                "after a symbolic link."
+            )
+    return True
 
 
-def _authorize_source(element: Any) -> None:
-    """Refuse an undeclared source the current policy does not grant."""
-    if _is_declared(element):
-        return
+def _authorize_sources(elements: Iterable[Any]) -> None:
+    """Refuse the sources of a search path that nothing permits, all in one message."""
     field = "allowed_search_path_entries"
     policy = _effective_policy()
     granted = policy.granted(field)
     if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
         return
-    if granted is LEGACY:
-        _report(field, [element.path], policy)
-        return
-    key = _source_key(element.path)
-    if key in granted:
-        if key.startswith("file://"):
-            # A lexical match must name the directory the source really opens.
-            scheme, sep, body = element.path.partition("://")
-            spelled = os.path.realpath(body if sep else element.path)
-            if spelled != os.path.realpath(key[len("file://") :]):
-                raise ConfigCompositionException(
-                    f"Config source '{element.path}' (provider={element.provider}) "
-                    "resolves outside the granted location; spell it without '..' "
-                    "after a symbolic link."
-                )
-        return
-    _report(field, [element.path], policy, ConfigCompositionException)
+    from_overrides = policy.authorize_from_overrides
+    trusted = {_PYTHON}
+    if from_overrides is not False:
+        trusted.add(_OPTION)
+    if from_overrides:
+        trusted.add(_TYPED)
+    asked = [(e, _declared_by(e)) for e in elements]
+    asked = [(element, kind) for element, kind in asked if kind not in trusted]
+    if granted is not LEGACY:
+        asked = [(e, kind) for e, kind in asked if not _is_granted(e, granted)]
+    elif from_overrides is False and any(kind for _, kind in asked):
+        # The application does not accept these, also while the list only warns.
+        asked = [(element, kind) for element, kind in asked if kind]
+        policy = policy._replace(allowed_search_path_entries=())
+    if asked:
+        paths = [element.path for element, _ in asked]
+        _report(field, paths, policy, ConfigCompositionException)
 
 
 class _AuthorizationBootstrap(NamedTuple):
@@ -658,7 +727,7 @@ class _AuthorizationBootstrap(NamedTuple):
 
 
 def _checks_anything(policy: _EffectivePolicy) -> bool:
-    return policy.legacy_plugin_discovery is False or any(
+    return any(getattr(policy, name) is False for name in _SETTINGS) or any(
         getattr(policy, field) is not LEGACY for field in _GRANT_FIELDS
     )
 
@@ -725,7 +794,7 @@ def _check_restored_bootstrap(bootstrap: Any) -> None:
 def _comparable(policy: _EffectivePolicy) -> tuple[Any, ...]:
     """What two policies must share to be the same: all but registered classes."""
     lists = (policy.granted(field) for field in _GRANT_FIELDS)
-    return (*lists, policy.legacy_plugin_discovery)
+    return (*lists, *(getattr(policy, name) for name in _SETTINGS))
 
 
 def _snapshot_singletons(*kinds: type) -> list[tuple[type, Any, dict[str, Any]]]:

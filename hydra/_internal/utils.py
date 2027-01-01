@@ -27,6 +27,7 @@ from hydra.core.utils import (
 )
 from hydra.errors import (
     CompactHydraException,
+    ConfigCompositionException,
     HydraException,
     InstantiationException,
     SearchPathException,
@@ -257,8 +258,15 @@ def resolve_config_search_path(
     return sources
 
 
-def create_config_search_path_from_sources(sources: Sequence[str]) -> ConfigSearchPath:
-    from hydra._internal.authorization import _declare_hook_changes, _declare_source
+def create_config_search_path_from_sources(
+    sources: Sequence[str], first_from_option: bool = False
+) -> ConfigSearchPath:
+    from hydra._internal.authorization import (
+        _OPTION,
+        _PYTHON,
+        _declare_hook_changes,
+        _declare_source,
+    )
     from hydra.core.plugins import Plugins
     from hydra.plugins.search_path_plugin import SearchPathPlugin
 
@@ -268,7 +276,9 @@ def create_config_search_path_from_sources(sources: Sequence[str]) -> ConfigSear
     for source in sources:
         search_path.append("main", source)
     for element in search_path.get_path():
-        _declare_source(element, "initializer")
+        _declare_source(element, _PYTHON)
+    if first_from_option:
+        _declare_source(search_path.get_path()[1], _OPTION)
 
     search_path_plugins = Plugins.instance().discover(SearchPathPlugin)
     for spp in search_path_plugins:
@@ -279,7 +289,7 @@ def create_config_search_path_from_sources(sources: Sequence[str]) -> ConfigSear
         _declare_hook_changes(search_path.get_path())
 
     search_path.append("schema", "structured://")
-    _declare_source(search_path.get_path()[-1], "initializer")
+    _declare_source(search_path.get_path()[-1], _PYTHON)
 
     return search_path
 
@@ -547,8 +557,10 @@ def _plugin_selectors(value: str) -> list[str]:
 def _invocation_policy(args: argparse.Namespace) -> Iterator[None]:
     """Apply --authorize-plugin grants for this invocation, before discovery."""
     from hydra._internal.authorization import (
+        _DOCS,
         _CommandLineGrant,
         _Delta,
+        _effective_policy,
         _policy_from_delta,
     )
 
@@ -556,6 +568,15 @@ def _invocation_policy(args: argparse.Namespace) -> Iterator[None]:
         _CommandLineGrant(s)
         for s in dict.fromkeys(s for v in args.authorize_plugin or [] for s in v)
     )
+
+    def refuse() -> None:
+        raise ConfigCompositionException(
+            "This application does not accept permissions from the command line: "
+            f"--authorize-plugin. See {_DOCS}/authorization/#command-line"
+        )
+
+    if selectors and _effective_policy().authorize_from_overrides is False:
+        run_and_report(refuse)
     policy = _policy_from_delta(_Delta(allowed_plugins=selectors or None))
     with policy if selectors else nullcontext():
         yield
@@ -571,10 +592,13 @@ def _run_hydra(
     config_search_path: Sequence[str] | None = None,
 ) -> None:
     from hydra._internal.authorization import (
+        _OPTION,
         _baseline_grants,
+        _declare_source,
         _describe_policy,
         _effective_policy,
         _InitializationSession,
+        _mark_typed,
     )
     from hydra.core.global_hydra import GlobalHydra
     from hydra.core.override_parser.overrides_parser import OverridesParser
@@ -595,7 +619,8 @@ def _run_hydra(
         config_name, saved_overrides = run_and_report(
             lambda: _get_rerun_overrides(args.experimental_rerun)
         )
-        args.overrides = saved_overrides + args.overrides
+
+    args.overrides = saved_overrides + _mark_typed(args.overrides)
 
     if args.config_name is not None:
         config_name = args.config_name
@@ -622,7 +647,8 @@ def _run_hydra(
             config_search_path, calling_file, calling_module
         )
         return create_config_search_path_from_sources(
-            ([] if primary is None else [primary]) + extra
+            ([] if primary is None else [primary]) + extra,
+            first_from_option=primary is not None and args.config_path is not None,
         )
 
     def add_conf_dir() -> None:
@@ -638,12 +664,9 @@ def _run_hydra(
                 path=path,
                 anchor=SearchPathQuery(provider="schema"),
             )
-            from hydra._internal.authorization import _declare_source
-
-            # --config-dir is a trusted invocation input.
             for element in search_path.get_path():
                 if element.provider == "command-line" and element.path == path:
-                    _declare_source(element, "invocation")
+                    _declare_source(element, _OPTION)
 
     # The invocation is a session; closing its frame restores what it replaced.
     with run_and_report(lambda: _InitializationSession(closes_on_clear=False)) as frame:
