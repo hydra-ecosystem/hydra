@@ -6,6 +6,7 @@ from typing import Any
 from pytest import mark, param
 
 from hydra import compose, initialize_config_dir
+from hydra._internal.authorization import AuthorizationLegacyWarning
 from hydra.core.default_element import ConfigDefault, GroupDefault, InputDefault
 from hydra.core.plugins import Plugins
 
@@ -161,7 +162,7 @@ def test_group_package_composition(
 
     with initialize_config_dir(config_dir=str(tmp_path)):
         assert compose(config_name="config", overrides=overrides) == expected
-    assert len(recwarn) == 0
+    assert [w for w in recwarn if w.category is not AuthorizationLegacyWarning] == []
 
 
 @mark.parametrize(

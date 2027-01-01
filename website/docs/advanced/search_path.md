@@ -48,15 +48,21 @@ The entry point determines the initial application sources:
 | `initialize(config_path=...)` | An absolute path is used as-is; a relative path is resolved from the caller. |
 | `initialize_config_dir(config_dir=...)` | Uses an absolute filesystem directory. |
 | `initialize_config_module(config_module=...)` | Uses an importable Python package. |
-| `initialize_config_search_path(config_search_path=...)` | Searches the supplied source URIs in order. |
+| `config_search_path=[...]` on `@hydra.main()` or `initialize()` | Searches the supplied source URIs in order, after `config_path`. |
 
-See the [Compose API](compose_api.md#initialization-methods) for the four
-initializers' signatures and examples. `initialize_config_search_path()` accepts
-absolute `file://` directories, importable `pkg://` packages, and `caller://`
-for the caller's directory (`caller://conf` for its `conf` subdirectory).
-`caller://` is special syntax for that initializer, not a config-source scheme
-for `hydra.searchpath` or plugins. Unlike those mechanisms, this initializer
-requires `file://` paths to be absolute.
+See the [Compose API](compose_api.md#initialization-methods) for the
+initializers' signatures and examples. `config_search_path` accepts absolute
+`file://` directories, importable `pkg://` packages, and `caller://` for the
+caller's directory (`caller://conf` for its `conf` subdirectory). `caller://`
+is special syntax for `config_search_path`, not a config-source scheme for
+`hydra.searchpath` or plugins. Unlike those mechanisms, `config_search_path`
+requires `file://` paths to be absolute. The deprecated
+`initialize_config_search_path()` accepts the same entries.
+
+Trusted code or the command line declares initial sources, `--config-dir` and
+literal `hydra.searchpath` overrides. A `hydra.searchpath` list in a config file only
+requests sources; under a checked
+[authorization policy](authorization.md#config-sources) it needs a grant.
 
 ### Adding sources with `hydra.searchpath`
 

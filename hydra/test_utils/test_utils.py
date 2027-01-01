@@ -26,6 +26,10 @@ from hydra.core.global_hydra import GlobalHydra
 from hydra.core.utils import JobReturn, validate_config_path
 from hydra.types import TaskFunction
 
+# LEGACY authorization warnings are intended; only their own tests check them.
+_IGNORE_LEGACY = "-Wignore:Hydra authorization LEGACY"
+WARNINGS_AS_ERRORS = ["-Werror", _IGNORE_LEGACY]
+
 
 @contextmanager
 def does_not_raise(enter_result: Any = None) -> Iterator[Any]:
@@ -339,7 +343,7 @@ if __name__ == "__main__":
 
 
 def run_with_error(cmd: Any, env: Any = None) -> str:
-    cmd = [sys.executable, "-Werror"] + cmd
+    cmd = [sys.executable, *WARNINGS_AS_ERRORS] + cmd
     with Popen(cmd, stdout=PIPE, stderr=PIPE, env=env) as p:
         _stdout, stderr = p.communicate()
         err = stderr.decode("utf-8").rstrip().replace("\r\n", "\n")
@@ -355,9 +359,9 @@ def run_python_script(
     raise_exception: bool = True,
 ) -> tuple[str, str]:
     if allow_warnings:
-        cmd = [sys.executable] + cmd
+        cmd = [sys.executable, _IGNORE_LEGACY] + cmd
     else:
-        cmd = [sys.executable, "-Werror"] + cmd
+        cmd = [sys.executable, *WARNINGS_AS_ERRORS] + cmd
     return run_process(cmd, env, print_error, raise_exception)
 
 

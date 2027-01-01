@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -38,7 +39,13 @@ _SCAN_SENTINEL = "worker_scan_sentinel"
 def _report_worker_policy(_: DictConfig) -> Any:
     policy = _effective_policy()
     scanned = f"hydra_plugins.{_SCAN_SENTINEL}" in sys.modules
-    return policy.plugins, policy.legacy_plugin_discovery, scanned
+    # Threads that a job starts must not fall back to the default policy.
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        in_thread = executor.submit(_effective_policy).result()
+    same = in_thread._replace(registered_plugins=()) == policy._replace(
+        registered_plugins=()
+    )
+    return policy.plugins, policy.legacy_plugin_discovery, scanned, same
 
 
 def _fail_in_worker(_: DictConfig) -> Any:
@@ -400,7 +407,7 @@ class LauncherTestSuite:
                         with raises(RuntimeError, match="worker failure"):
                             ret.return_value
                     else:
-                        assert ret.return_value == (expected, False, False)
+                        assert ret.return_value == (expected, False, False, True)
             # After success or failure the caller's scope is intact.
             assert _AUTHORIZATION_FRAMES.get() == frames
             assert Singleton._instances is instances

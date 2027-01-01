@@ -5,7 +5,7 @@ title: Hydra in Unit Tests
 
 import GithubLink from "@site/src/components/GithubLink"
 
-Use `initialize()`, `initialize_config_module()`, `initialize_config_dir()` or `initialize_config_search_path()` in conjunction with `compose()`
+Use `initialize()`, `initialize_config_module()` or `initialize_config_dir()` in conjunction with `compose()`
 to compose configs inside your unit tests.  
 Be sure to read the [Compose API documentation](compose_api.md).
 
