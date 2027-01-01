@@ -1,45 +1,45 @@
 {
   "generated_on": "2027-01-01",
-  "generated_at": "2027-01-01T10:35:47Z",
+  "generated_at": "2027-01-01T18:51:58Z",
   "repo": "hydra-ecosystem/hydra",
   "summary": {
-    "open_total": 57,
+    "open_total": 58,
     "by_category": [
       {
         "category": "Bug",
         "emoji": "🐛",
         "count": 3,
-        "percentage": 5.3
+        "percentage": 5.2
       },
       {
         "category": "Enhancement",
         "emoji": "✨",
-        "count": 47,
-        "percentage": 82.5
+        "count": 48,
+        "percentage": 82.8
       },
       {
         "category": "Documentation",
         "emoji": "📄",
         "count": 3,
-        "percentage": 5.3
+        "percentage": 5.2
       },
       {
         "category": "Question",
         "emoji": "❓",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.7
       },
       {
         "category": "Refactor",
         "emoji": "🔧",
         "count": 2,
-        "percentage": 3.5
+        "percentage": 3.4
       },
       {
         "category": "Build",
         "emoji": "🏗️",
         "count": 1,
-        "percentage": 1.8
+        "percentage": 1.7
       }
     ],
     "by_status": [
@@ -61,7 +61,7 @@
       {
         "status": "not started",
         "emoji": "⬜",
-        "count": 55
+        "count": 56
       },
       {
         "status": "done",
@@ -1037,6 +1037,21 @@
         "ray-launcher"
       ],
       "url": "https://github.com/hydra-ecosystem/hydra/issues/3654"
+    },
+    {
+      "number": 3669,
+      "title": "Use Hydra15MigrationWarning for everything that changes in Hydra 1.5",
+      "category": "Enhancement",
+      "category_emoji": "✨",
+      "status": "not started",
+      "status_emoji": "⬜",
+      "prs": [],
+      "created": "2027-01-01",
+      "updated": "2027-01-01",
+      "labels": [
+        "maintenance"
+      ],
+      "url": "https://github.com/hydra-ecosystem/hydra/issues/3669"
     },
     {
       "number": 385,
@@ -3091,6 +3106,13 @@
   ],
   "updates": [
     {
+      "ts": "2027-01-01T18:51:58Z",
+      "kind": "new",
+      "issue": 3669,
+      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/3669",
+      "title": "Use Hydra15MigrationWarning for everything that changes in Hydra 1.5"
+    },
+    {
       "ts": "2026-12-31T22:36:35Z",
       "kind": "pr",
       "issue": 3606,
@@ -4738,14 +4760,6 @@
       "issue": 1749,
       "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1749",
       "title": "tests: Use multiline regex search instead of assert_regex_match"
-    },
-    {
-      "ts": "2026-10-01T08:28:36Z",
-      "kind": "pr",
-      "issue": 1749,
-      "issue_url": "https://github.com/hydra-ecosystem/hydra/issues/1749",
-      "title": "tests: Use multiline regex search instead of assert_regex_match",
-      "detail": "linked #3499"
     }
   ]
 }
