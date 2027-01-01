@@ -1232,7 +1232,7 @@ def test_global_initializer_policy_outlives_its_constructor(
     initialize(config_search_path=[f"file://{tmp_path}"], authorization=policy)
     try:
         # The constructor's context has exited; the session keeps its policy.
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             compose(config_name="config")
         granted = AuthorizationPolicy(allowed_search_path_entries=[str(requested)])
         assert compose(config_name="config", authorization=granted).value == 1
@@ -1258,7 +1258,7 @@ def test_compose_unsafe_source_value_lasts_for_one_call(
             allowed_search_path_entries=UNSAFE_DISABLE_AUTHORIZATION_CHECKS
         )
         assert compose(config_name="config", authorization=unsafe).value == 1
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             compose(config_name="config")
 
 
@@ -1272,10 +1272,10 @@ def test_compose_refuses_plugin_policy_that_needs_new_discovery(
     Singleton._instances.pop(Plugins, None)
     with initialize(
         config_path="../hydra/test_utils/configs",
-        authorization=AuthorizationPolicy(plugins=[]),
+        authorization=AuthorizationPolicy(allowed_plugins=[]),
     ):
         assert compose(config_name="compose", authorization=None) is not None
-        widen = AuthorizationPolicy(plugins=["tests.test_compose:ScopedPlugin"])
+        widen = AuthorizationPolicy(allowed_plugins=["tests.test_compose:ScopedPlugin"])
         with raises(HydraException, match="outside the initialized plugin selection"):
             compose(config_name="compose", authorization=widen)
 
@@ -1304,7 +1304,7 @@ def test_legacy_source_warning_once_per_invocation(
         str(w.message)
         for w in caught
         if issubclass(w.category, AuthorizationLegacyWarning)
-        and "allowed_search_path_entries" in str(w.message)
+        and "config sources" in str(w.message)
     ]
     assert len(legacy) == 1
     assert "requested" in legacy[0]
@@ -1319,7 +1319,7 @@ def test_legacy_source_warning_once_per_invocation(
             ),
         ):
             compose(config_name="config")
-    assert not [w for w in caught if "allowed_search_path_entries" in str(w.message)]
+    assert not [w for w in caught if "config sources" in str(w.message)]
 
 
 def test_legacy_plugin_warning_before_entry_point_loading(
@@ -1334,7 +1334,7 @@ def test_legacy_plugin_warning_before_entry_point_loading(
 
     def showwarning(message: Any, category: Any, *args: Any, **kwargs: Any) -> None:
         if category is AuthorizationLegacyWarning:
-            assert "plugins is LEGACY" in str(message)
+            assert "plugins that need permission:\n  'installed'" in str(message)
             events.append("warn")
 
     class InstalledEntryPoint:
@@ -1361,7 +1361,7 @@ def test_legacy_plugin_warning_before_entry_point_loading(
         monkeypatch.setattr(warnings, "showwarning", showwarning)
         discover()
         assert events == ["warn", "load"]
-        with AuthorizationPolicy(plugins=[]):
+        with AuthorizationPolicy(allowed_plugins=[]):
             discover()
         assert events == ["warn", "load"]
 

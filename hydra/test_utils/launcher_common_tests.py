@@ -45,7 +45,12 @@ def _report_worker_policy(_: DictConfig) -> Any:
     same = in_thread._replace(registered_plugins=()) == policy._replace(
         registered_plugins=()
     )
-    return policy.plugins, policy.legacy_plugin_discovery, scanned, same
+    return (
+        policy.granted("allowed_plugins"),
+        policy.legacy_plugin_discovery,
+        scanned,
+        same,
+    )
 
 
 def _fail_in_worker(_: DictConfig) -> Any:
@@ -373,7 +378,9 @@ class LauncherTestSuite:
             temp_dir=tmpdir,
         )
         policy = (
-            AuthorizationPolicy(plugins=selectors, legacy_plugin_discovery=False)
+            AuthorizationPolicy(
+                allowed_plugins=selectors, legacy_plugin_discovery=False
+            )
             if checked
             else AuthorizationPolicy(legacy_plugin_discovery=False)
         )

@@ -938,9 +938,9 @@ for details.
                 --config-dir,-cd : Adds an additional config dir to the config search path
                 --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
-                --info,-i : Print Hydra information [all|aliases|config|defaults|defaults-tree|plugins|searchpath]
+                --info,-i : Print Hydra information [all|aliases|authorization|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
-                """),
+                """),  # noqa: E501
             id="overriding_help_template:$FLAGS_HELP",
         ),
         param(
@@ -995,9 +995,9 @@ for details.
                 --config-dir,-cd : Adds an additional config dir to the config search path
                 --authorize-plugin : Authorize Hydra plugins by entry-point name or module:attribute (repeatable)
                 --experimental-rerun : Rerun a job from its output directory
-                --info,-i : Print Hydra information [all|aliases|config|defaults|defaults-tree|plugins|searchpath]
+                --info,-i : Print Hydra information [all|aliases|authorization|config|defaults|defaults-tree|plugins|searchpath]
                 Overrides : Any key=value arguments to override config values (use dots for.nested=overrides)
-                """),
+                """),  # noqa: E501
             id="overriding_hydra_help_template:$FLAGS_HELP",
         ),
     ],
@@ -3203,7 +3203,7 @@ def test_main_declares_config_search_path_and_applies_policy(tmp_path: Path) -> 
         encoding="utf-8",
     )
     err = run_with_error([str(tmp_path / "app.py"), run_dir])
-    assert "is not authorized" in err
+    assert "need permission" in err
     assert "https://hydra.cc/docs/advanced/authorization/" in err
 
 
@@ -3267,7 +3267,7 @@ def test_authorize_plugin_flag_selects_installed_plugin(tmp_path: Path) -> None:
         import hydra
         from hydra.authorization import AuthorizationPolicy
 
-        @hydra.main(authorization=AuthorizationPolicy(plugins=[]))
+        @hydra.main(authorization=AuthorizationPolicy(allowed_plugins=[]))
         def app(cfg):
             print("ran")
 
@@ -3341,18 +3341,18 @@ from hydra.core.plugins import Plugins
 
 
 def show(cfg):
-    here = _effective_policy().allowed_search_path_entries
+    here = _effective_policy().granted("allowed_search_path_entries")
     with ThreadPoolExecutor() as executor:
         thread = executor.submit(_effective_policy).result()
-    assert thread.allowed_search_path_entries == here
+    assert thread.granted("allowed_search_path_entries") == here
     print(cfg.x, "LEGACY" if here is LEGACY else here)
     # Applications may replace the session, also between multirun jobs.
     GlobalHydra.instance().clear()
     with hydra.initialize():
-        assert _effective_policy().allowed_search_path_entries == here
+        assert _effective_policy().granted("allowed_search_path_entries") == here
 
 
-checked = AuthorizationPolicy(plugins=[], allowed_search_path_entries=[])
+checked = AuthorizationPolicy(allowed_plugins=[], allowed_search_path_entries=[])
 hydra.main(authorization=checked)(show)()
 assert not GlobalHydra.instance().is_initialized()
 Plugins.instance().discover()

@@ -27,7 +27,7 @@ from hydra.core.utils import JobReturn, validate_config_path
 from hydra.types import TaskFunction
 
 # LEGACY authorization warnings are intended; only their own tests check them.
-_IGNORE_LEGACY = "-Wignore:Hydra authorization LEGACY"
+_IGNORE_LEGACY = "-Wignore:Hydra authorization"
 WARNINGS_AS_ERRORS = ["-Werror", _IGNORE_LEGACY]
 
 

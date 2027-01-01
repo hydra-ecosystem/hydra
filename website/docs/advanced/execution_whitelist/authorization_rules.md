@@ -24,7 +24,9 @@ module prefix from hiding a target imported from somewhere else. Rejections
 identify both names, for example:
 
 ```text
-Target 'os.system' (resolved from 'my_app.compat.system') is not in the Hydra execution whitelist.
+Hydra authorization: Python targets that need permission:
+  'os.system (resolved from my_app.compat.system)'
+This is not allowed. See https://hydra.cc/docs/advanced/execution_whitelist/
 ```
 
 An exact whitelist entry deliberately authorizes that configured name, including

@@ -342,7 +342,7 @@ def test_undeclared_source_is_refused_before_resolution(
         lambda self, scheme: resolved.append(scheme) or resolve(self, scheme),
     )
     with _checked_sources():
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             ConfigRepository(_search_path(path))
     assert resolved == []
     assert "tests.never_imported_structured_module" not in sys.modules
@@ -369,10 +369,10 @@ def test_source_grants_use_canonical_identity() -> None:
     with _checked_sources():
         with unsafe:
             ConfigRepository(_search_path("pkg://hydra.conf.hydra"))
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             ConfigRepository(_search_path("pkg://hydra.conf.hydra"))
         with AuthorizationPolicy(allowed_search_path_entries=replace(["pkg://x"])):
-            with raises(ConfigCompositionException, match="is not authorized"):
+            with raises(ConfigCompositionException, match="need permission"):
                 ConfigRepository(_search_path("pkg://hydra.test_utils.configs"))
 
 
@@ -386,11 +386,11 @@ def test_declaration_marker_binds_its_current_uri() -> None:
     with _checked_sources():
         ConfigRepository(copy.deepcopy(csp))
         element.path = "pkg://hydra.conf"
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             ConfigRepository(csp)
         forged = _search_path("pkg://hydra.conf").get_path()[0]
         setattr(forged, _DECLARATION, ("pkg://hydra.conf", "initializer"))
-        with raises(ConfigCompositionException, match="is not authorized"):
+        with raises(ConfigCompositionException, match="need permission"):
             ConfigRepository(_search_path_of(forged))
 
 
@@ -472,7 +472,7 @@ def test_each_call_rechecks_custom_source_implementation(
         create_config_search_path_from_sources([f"scoped://{tmp_path}"])
     )
     CachingConfigRepository(repo)
-    with AuthorizationPolicy(plugins=replace([])):
+    with AuthorizationPolicy(allowed_plugins=replace([])):
         with raises(HydraException, match="Config source _ScopedSource"):
             CachingConfigRepository(repo)
 

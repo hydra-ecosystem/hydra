@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 import os
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from typing import Any, NamedTuple
@@ -34,8 +34,23 @@ def _get_legacy() -> "_Legacy":
     return LEGACY
 
 
+class _Defaults:
+    """Stands for the default permissions of a list until they are used."""
+
+    def __repr__(self) -> str:
+        return "<default permissions>"
+
+    def __reduce__(self) -> Any:
+        return (_get_defaults, ())
+
+
+def _get_defaults() -> "_Defaults":
+    return _DEFAULTS
+
+
 UNSAFE_DISABLE_AUTHORIZATION_CHECKS = _UnsafeDisableAuthorizationChecks()
 LEGACY = _Legacy()
+_DEFAULTS = _Defaults()
 
 
 class _Replace:
@@ -76,6 +91,14 @@ def replace(grants: Iterable[str]) -> _Replace:
     return _Replace(captured)
 
 
+class _CommandLineGrant(str):
+    """An entry that the user gave on the command line."""
+
+
+def _origin(entry: str) -> str:
+    return "command line" if isinstance(entry, _CommandLineGrant) else "Python"
+
+
 def _release_rejects_legacy() -> bool:
     from hydra import __version__
     from hydra.version import _parse_version
@@ -83,11 +106,55 @@ def _release_rejects_legacy() -> bool:
     return _parse_version(__version__) >= (1, 5)
 
 
+_DOCS = "https://hydra.cc/docs/advanced"
+
+
+class _GrantField(NamedTuple):
+    """One list of the policy: how its entries are stored, and what messages say."""
+
+    normalize: Callable[[str], str]
+    subject: str
+    page: str
+    defaults: tuple[str, ...] = ()
+
+
+def _execution_entry(entry: str) -> str:
+    from hydra._internal.execution_policy import _validate_execution_whitelist_pattern
+
+    return _validate_execution_whitelist_pattern(entry)
+
+
+# Combining, workers, the shortcuts, messages and --info authorization loop over
+# this table. A new list needs a row, a field in _Delta, and its check.
+_GRANT_FIELDS: dict[str, _GrantField] = {
+    "allowed_search_path_entries": _GrantField(
+        lambda entry: _source_key(entry),
+        "config sources that need permission",
+        f"{_DOCS}/authorization/#config-sources",
+    ),
+    "allowed_plugins": _GrantField(
+        str,
+        "plugins that need permission",
+        f"{_DOCS}/authorization/#plugins",
+    ),
+    "execution_whitelist": _GrantField(
+        _execution_entry,
+        "Python targets that need permission",
+        f"{_DOCS}/execution_whitelist/",
+    ),
+}
+
+
+def _is_unlisted(value: Any) -> bool:
+    """LEGACY and the unsafe value allow everything; anything else is a list."""
+    return value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS
+
+
 def _check_legacy_supported(field: str) -> None:
     if _release_rejects_legacy():
         raise HydraException(
-            f"LEGACY is not supported for {field} in this Hydra release; "
-            "pass explicit grants or UNSAFE_DISABLE_AUTHORIZATION_CHECKS"
+            f"LEGACY is not supported for {field} in this Hydra release. "
+            f"See {_GRANT_FIELDS[field].page}"
         )
 
 
@@ -98,21 +165,9 @@ def _normalize_field(field: str, value: Any) -> Any:
     if value is LEGACY:
         _check_legacy_supported(field)
         return value
-    if field == "execution_whitelist":
-        from hydra._internal.execution_policy import (
-            _validate_execution_whitelist_pattern,
-        )
-
-        if isinstance(value, _Replace):
-            return _Replace(
-                tuple(_validate_execution_whitelist_pattern(p) for p in value.grants)
-            )
-        if isinstance(value, str):
-            return (_validate_execution_whitelist_pattern(value),)
-        if not isinstance(value, Iterable):
-            raise TypeError(f"Invalid {field}: expected a string or sequence")
-        return tuple(_validate_execution_whitelist_pattern(p) for p in value)
     grants = value.grants if isinstance(value, _Replace) else value
+    if field == "execution_whitelist" and isinstance(grants, str):
+        grants = (grants,)
     if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
         raise TypeError(f"Invalid {field}: expected a sequence of strings")
     captured = tuple(grants)
@@ -121,40 +176,52 @@ def _normalize_field(field: str, value: Any) -> Any:
             raise TypeError(
                 f"Invalid {field} entry {grant!r}: expected a nonempty string"
             )
-    if field == "allowed_search_path_entries":
-        # Canonical keys anchored at capture; malformed grants fail here.
-        captured = tuple(_source_key(grant) for grant in captured)
+    # Stored in the form that the check compares; malformed entries fail here.
+    captured = tuple(_GRANT_FIELDS[field].normalize(grant) for grant in captured)
     return _Replace(captured) if isinstance(value, _Replace) else captured
 
 
 def _combine(inherited: Any, value: Any) -> Any:
     if value is None:
         return inherited
-    if value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+    if _is_unlisted(value):
         return value
     if isinstance(value, _Replace):
         return value.grants
     if inherited is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
         return inherited
     if inherited is LEGACY:
-        return value
+        inherited = (_DEFAULTS,)
     return tuple(dict.fromkeys(inherited + value))
 
 
-class _EffectivePolicy(NamedTuple):
-    allowed_search_path_entries: Any
-    plugins: Any
-    execution_whitelist: Any
-    legacy_plugin_discovery: bool | None
-    # Trusted Plugins.register() class grants; a plugins replace() clears them.
-    registered_plugins: tuple[Any, ...] = ()
-
-
 class _Delta(NamedTuple):
+    """The values that one policy sets, or, as _EffectivePolicy, those in effect."""
+
     allowed_search_path_entries: Any = None
-    plugins: Any = None
+    allowed_plugins: Any = None
     execution_whitelist: Any = None
     legacy_plugin_discovery: bool | None = None
+    # Trusted Plugins.register() class grants, only in an effective policy. A
+    # replace() of allowed_plugins clears them.
+    registered_plugins: tuple[Any, ...] = ()
+
+    def granted(self, field: str) -> Any:
+        """LEGACY, the unsafe value, or the entries with the defaults filled in."""
+        value = getattr(self, field)
+        if _is_unlisted(value):
+            return value
+        defaults = _GRANT_FIELDS[field].defaults
+        return tuple(
+            dict.fromkeys(
+                entry
+                for item in value
+                for entry in (defaults if item is _DEFAULTS else (item,))
+            )
+        )
+
+
+_EffectivePolicy = _Delta
 
 
 class _ActivationId:
@@ -180,27 +247,19 @@ _CONFIG_LOAD_GUARD: ContextVar[int] = ContextVar("hydra_config_load_guard", defa
 
 
 def _default_policy() -> _EffectivePolicy:
-    default: Any = () if _release_rejects_legacy() else LEGACY
-    return _EffectivePolicy(default, default, default, None)
+    return _every_list((_DEFAULTS,) if _release_rejects_legacy() else LEGACY)
 
 
 def _apply(policy: _EffectivePolicy, delta: _Delta) -> _EffectivePolicy:
-    discovery = delta.legacy_plugin_discovery
-    return _EffectivePolicy(
-        allowed_search_path_entries=_combine(
-            policy.allowed_search_path_entries, delta.allowed_search_path_entries
-        ),
-        plugins=_combine(policy.plugins, delta.plugins),
-        execution_whitelist=_combine(
-            policy.execution_whitelist, delta.execution_whitelist
-        ),
-        legacy_plugin_discovery=(
-            policy.legacy_plugin_discovery if discovery is None else discovery
-        ),
-        registered_plugins=(
-            () if isinstance(delta.plugins, _Replace) else policy.registered_plugins
-        ),
-    )
+    changes = {
+        field: _combine(getattr(policy, field), getattr(delta, field))
+        for field in _GRANT_FIELDS
+    }
+    if delta.legacy_plugin_discovery is not None:
+        changes["legacy_plugin_discovery"] = delta.legacy_plugin_discovery
+    if isinstance(delta.allowed_plugins, _Replace):
+        changes["registered_plugins"] = ()
+    return policy._replace(**changes)
 
 
 class _Session(NamedTuple):
@@ -314,34 +373,85 @@ def _config_load_guard() -> Iterator[None]:
         _CONFIG_LOAD_GUARD.reset(token)
 
 
-_GUIDE = "https://hydra.cc/docs/advanced/authorization/"
-
-
 class AuthorizationLegacyWarning(FutureWarning):
     """A LEGACY authorization category allowed something a checked policy refuses."""
 
 
-_LEGACY_WARNED: set[str] = set()
+# (field, request) pairs that this invocation already warned about.
+_WARNED: set[tuple[str, str]] = set()
 
 
 def _start_invocation() -> None:
-    """Begin a new invocation: LEGACY warnings may be shown again once."""
-    _LEGACY_WARNED.clear()
+    """Begin a new invocation: warnings may be shown again once."""
+    _WARNED.clear()
 
 
-def _warn_legacy(field: str, request: str) -> None:
-    if field in _LEGACY_WARNED:
-        return
-    warnings.warn(
-        f"Hydra authorization LEGACY: {request} is allowed only because {field} "
-        "is LEGACY. Hydra 1.5 refuses "
-        f"it unless trusted code grants it with AuthorizationPolicy({field}=[...]). "
-        f"See {_GUIDE}",
-        AuthorizationLegacyWarning,
-        stacklevel=3,
+def _show_request(request: str) -> str:
+    """Text from a config is escaped and limited."""
+    shown = repr(request)
+    return shown if len(shown) <= 200 else f"{shown[:197]}..."
+
+
+def _permission_message(field: str, requests: Iterable[str], refused: bool) -> str:
+    """What asks for permission, and where to read about it; never how to give it."""
+    row = _GRANT_FIELDS[field]
+    # The fixed start lets users filter the warnings.
+    lines = [
+        f"Hydra authorization: {row.subject}:",
+        *(f"  {_show_request(r)}" for r in requests),
+    ]
+    verdict = "This is not allowed" if refused else "Hydra 1.5 refuses this"
+    return "\n".join([*lines, f"{verdict}. See {row.page}"])
+
+
+def _report(
+    field: str,
+    requests: Iterable[str],
+    policy: _EffectivePolicy,
+    error: type[HydraException] = HydraException,
+) -> None:
+    """Refuse requests that a list does not allow, or warn once about each."""
+    requests = list(dict.fromkeys(requests))
+    if getattr(policy, field) is not LEGACY:
+        raise error(_permission_message(field, requests, refused=True))
+    new = [r for r in requests if (field, r) not in _WARNED]
+    if new:
+        warnings.warn(
+            _permission_message(field, new, refused=False),
+            AuthorizationLegacyWarning,
+            stacklevel=3,
+        )
+        # Only now: a filter that turns the warning into an error must raise every time.
+        _WARNED.update((field, r) for r in new)
+
+
+def _describe_policy(policy: _EffectivePolicy) -> str:
+    """The text of --info authorization."""
+    lines = []
+    for field, row in _GRANT_FIELDS.items():
+        value = getattr(policy, field)
+        state = "checked"
+        if _is_unlisted(value):
+            state, value = "warns only" if value is LEGACY else "off", ()
+        lines.append(f"{field}: {state}")
+        entries = [
+            (entry, "default" if item is _DEFAULTS else _origin(entry))
+            for item in value
+            for entry in (row.defaults if item is _DEFAULTS else (item,))
+        ]
+        if field == "allowed_plugins" and state == "checked":
+            entries += [
+                (f"{c.__module__}:{c.__qualname__}", "Python")
+                for c in policy.registered_plugins
+            ]
+        lines += [f"  {entry} ({origin})" for entry, origin in entries]
+        if state == "checked" and not entries:
+            lines.append("  nothing is allowed")
+    setting = policy.legacy_plugin_discovery
+    lines.append(
+        f"legacy_plugin_discovery: {'not set' if setting is None else setting}"
     )
-    # Only now: a filter that turns the warning into an error must raise every time.
-    _LEGACY_WARNED.add(field)
+    return "\n".join(lines)
 
 
 def _policy_scope(authorization: Any) -> Any:
@@ -409,7 +519,7 @@ class AuthorizationPolicy(_Activation):
         self,
         *,
         allowed_search_path_entries: Any = None,
-        plugins: Any = None,
+        allowed_plugins: Any = None,
         execution_whitelist: Any = None,
         legacy_plugin_discovery: bool | None = None,
     ) -> None:
@@ -418,16 +528,48 @@ class AuthorizationPolicy(_Activation):
             and type(legacy_plugin_discovery) is not bool
         ):
             raise TypeError("legacy_plugin_discovery must be None or a bool")
+        lists = {
+            "allowed_search_path_entries": allowed_search_path_entries,
+            "allowed_plugins": allowed_plugins,
+            "execution_whitelist": execution_whitelist,
+        }
         super().__init__(
             _Delta(
-                _normalize_field(
-                    "allowed_search_path_entries", allowed_search_path_entries
-                ),
-                _normalize_field("plugins", plugins),
-                _normalize_field("execution_whitelist", execution_whitelist),
-                legacy_plugin_discovery,
+                **{name: _normalize_field(name, v) for name, v in lists.items()},
+                legacy_plugin_discovery=legacy_plugin_discovery,
             )
         )
+
+    @classmethod
+    def strict(cls) -> "AuthorizationPolicy":
+        """Turn on every check of this release. Problems are errors.
+
+        The default permissions stay, and you can add your own around or inside it.
+        To allow nothing, use ``replace([])`` for each list. Like any list, it does
+        not turn on a check that an enclosing policy turned off with
+        UNSAFE_DISABLE_AUTHORIZATION_CHECKS.
+        """
+        return _policy_from_delta(_every_list(()))
+
+    @classmethod
+    def unsafe_disable_all_checks(cls) -> "AuthorizationPolicy":
+        """Turn off every check, and load plugins without an entry point.
+
+        A config can then run code. Hydra warns when this first takes effect.
+        """
+        return _policy_from_delta(_all_checks_off())
+
+    def __enter__(self) -> Any:
+        if self._delta == _all_checks_off() and ("", "") not in _WARNED:
+            # Before the policy is active: a filter can turn this into an error.
+            warnings.warn(
+                "All authorization checks of Hydra are off. A config can run code. "
+                f"See {_DOCS}/authorization/",
+                UserWarning,
+                stacklevel=2,
+            )
+            _WARNED.add(("", ""))
+        return super().__enter__()
 
     def __reduce__(self) -> Any:
         return (_policy_from_delta, (self._delta,))
@@ -436,13 +578,26 @@ class AuthorizationPolicy(_Activation):
         fields = ", ".join(
             f"{name}={value!r}"
             for name, value in self._delta._asdict().items()
-            if value is not None
+            if value is not None and name != "registered_plugins"
         )
         return f"AuthorizationPolicy({fields})"
 
 
+def _every_list(value: Any) -> _Delta:
+    lists: dict[str, Any] = dict.fromkeys(_GRANT_FIELDS, value)
+    return _Delta(**lists)
+
+
+def _all_checks_off() -> _Delta:
+    off = _every_list(UNSAFE_DISABLE_AUTHORIZATION_CHECKS)
+    return off._replace(legacy_plugin_discovery=True)
+
+
 def _policy_from_delta(delta: _Delta) -> AuthorizationPolicy:
     """Rebuild a copied or unpickled policy; activation tokens never travel."""
+    for field in _GRANT_FIELDS:
+        if getattr(delta, field) is LEGACY:
+            _check_legacy_supported(field)  # a pickle can come from Hydra 1.4
     policy = AuthorizationPolicy.__new__(AuthorizationPolicy)
     _Activation.__init__(policy, delta)
     return policy
@@ -517,11 +672,13 @@ def _authorize_source(element: Any) -> None:
     """Refuse an undeclared source the current policy does not grant."""
     if _is_declared(element):
         return
-    granted = _effective_policy().allowed_search_path_entries
-    if granted is LEGACY:
-        _warn_legacy("allowed_search_path_entries", f"Config source '{element.path}'")
-        return
+    field = "allowed_search_path_entries"
+    policy = _effective_policy()
+    granted = policy.granted(field)
     if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return
+    if granted is LEGACY:
+        _report(field, [element.path], policy)
         return
     key = _source_key(element.path)
     if key in granted:
@@ -536,12 +693,7 @@ def _authorize_source(element: Any) -> None:
                     "after a symbolic link."
                 )
         return
-    raise ConfigCompositionException(
-        f"Config source '{element.path}' (provider={element.provider}) is not "
-        "authorized. Declare it from trusted code, select it with a command-line "
-        "or Compose override, or add it to "
-        f"AuthorizationPolicy(allowed_search_path_entries=[...]). See {_GUIDE}"
-    )
+    _report(field, [element.path], policy, ConfigCompositionException)
 
 
 class _AuthorizationBootstrap(NamedTuple):
@@ -555,19 +707,12 @@ class _AuthorizationBootstrap(NamedTuple):
 def _bootstrap_required(policy: _EffectivePolicy) -> bool:
     """Only an all-LEGACY policy with namespace scanning allowed keeps the old contract."""
     return policy.legacy_plugin_discovery is False or any(
-        value is not LEGACY
-        for value in (
-            policy.allowed_search_path_entries,
-            policy.plugins,
-            policy.execution_whitelist,
-        )
+        getattr(policy, field) is not LEGACY for field in _GRANT_FIELDS
     )
 
 
 def _replacing(value: Any) -> Any:
-    if value is LEGACY or value is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
-        return value
-    return _Replace(value)
+    return value if _is_unlisted(value) else _Replace(value)
 
 
 @contextmanager
@@ -588,12 +733,8 @@ def authorization_worker_context(bootstrap: Any) -> Iterator[None]:
     outer_session, token = _worker_session, None
     if bootstrap is not None:
         policy = bootstrap.policy
-        delta = _Delta(
-            _replacing(policy.allowed_search_path_entries),
-            _replacing(policy.plugins),
-            _replacing(policy.execution_whitelist),
-            policy.legacy_plugin_discovery,
-        )
+        lists = {field: _replacing(getattr(policy, field)) for field in _GRANT_FIELDS}
+        delta = _Delta(**lists, legacy_plugin_discovery=policy.legacy_plugin_discovery)
         frame = _Frame(_ActivationId(), delta, policy.registered_plugins, True)
         token = _AUTHORIZATION_FRAMES.set((*_AUTHORIZATION_FRAMES.get(), frame))
         _worker_session = _Session(policy, frozenset(), len(_baseline_grants()))
@@ -691,7 +832,7 @@ class _InitializationFrame:
             )
         self.closes_on_clear = closes_on_clear
         self._closed = False
-        self._outer_warned = frozenset(_LEGACY_WARNED)
+        self._outer_warned = frozenset(_WARNED)
         _start_invocation()
         self._snapshots = _snapshot_singletons(GlobalHydra, Plugins, SourcesRegistry)
         for _, instance, _ in self._snapshots:
@@ -699,8 +840,8 @@ class _InitializationFrame:
             if isinstance(instance, Plugins) and instance._discovery_policy is not None:
                 active = _effective_policy()
                 discovered = instance._discovery_policy
-                if (active.plugins, active.legacy_plugin_discovery) != (
-                    discovered.plugins,
+                if (active.allowed_plugins, active.legacy_plugin_discovery) != (
+                    discovered.allowed_plugins,
                     discovered.legacy_plugin_discovery,
                 ):
                     instance._discovery_policy = None
@@ -730,5 +871,5 @@ class _InitializationFrame:
             return
         self._closed = True
         _restore_singletons(self._snapshots)
-        _LEGACY_WARNED.clear()
-        _LEGACY_WARNED.update(self._outer_warned)
+        _WARNED.clear()
+        _WARNED.update(self._outer_warned)

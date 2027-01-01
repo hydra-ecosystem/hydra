@@ -81,7 +81,7 @@ def _instantiate(launcher: type, bootstrap: Any = "capture") -> Any:
 @mark.parametrize(
     "policy",
     [
-        param({"plugins": []}, id="checked-plugins"),
+        param({"allowed_plugins": []}, id="checked-plugins"),
         param({"allowed_search_path_entries": []}, id="checked-sources"),
         param({"execution_whitelist": ["x.y"]}, id="checked-execution"),
         param({"legacy_plugin_discovery": False}, id="scan-disabled"),
@@ -106,7 +106,7 @@ def test_legacy_policy_keeps_unsupported_launcher_contract() -> None:
 def test_missing_or_stale_bootstrap_refused_before_dispatch() -> None:
     Singleton._instances.pop(Plugins, None)
     stale = Plugins._worker_bootstrap()
-    with AuthorizationPolicy(plugins=[]):
+    with AuthorizationPolicy(allowed_plugins=[]):
         with raises(HydraException, match="missing the current policy"):
             _instantiate(BasicLauncher, bootstrap=None)
         with raises(HydraException, match="missing the current policy"):

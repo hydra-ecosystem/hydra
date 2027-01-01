@@ -79,7 +79,9 @@ def test_yaml_targets_require_authorization(
     )
     whitelist = (identity,) if policy == "exact" else (policy,) if policy else None
     if policy is None:
-        with raises(InstantiationException, match="blacklisted"):
+        with raises(
+            InstantiationException, match="need permission|cannot be authorized"
+        ):
             _resolve_target(configured_target, "nested", whitelist)
     else:
         assert callable(_resolve_target(configured_target, "nested", whitelist))
@@ -94,7 +96,9 @@ def test_yaml_alias_requires_authorization(
     )
     target = f"{__name__}.yaml_alias"
     if policy is None:
-        with raises(InstantiationException, match="blacklisted"):
+        with raises(
+            InstantiationException, match="need permission|cannot be authorized"
+        ):
             _resolve_target(target, "nested", None)
     else:
         assert _resolve_target(target, "nested", (target,)) is yaml.unsafe_load
@@ -109,7 +113,9 @@ def test_yaml_namespace_is_restricted_by_default(
     target: str, policy: str | None
 ) -> None:
     if policy is None:
-        with raises(InstantiationException, match="blacklisted"):
+        with raises(
+            InstantiationException, match="need permission|cannot be authorized"
+        ):
             _resolve_target(target, "nested", None)
     else:
         execution_policy._authorize_target_name(target, target, "nested", (policy,))
@@ -123,7 +129,7 @@ def test_yaml_payload_is_blocked_before_execution(
     marker = tmp_path / "executed"
     stream = f"!!python/object/apply:os.mkdir [{str(marker)!r}]"
 
-    with raises(InstantiationException, match="blacklisted"):
+    with raises(InstantiationException, match="need permission|cannot be authorized"):
         result = instantiate(
             {"_target_": target, "stream": stream, "_partial_": as_partial}
         )
@@ -156,7 +162,7 @@ def test_yaml_unsafe_opt_out_still_permits_execution(
 def test_yaml_safe_loading_remains_available(target: str, policy: Any) -> None:
     cfg = {"_target_": target, "stream": "answer: 42"}
     if policy is None:
-        with warns(UserWarning, match="_execution_whitelist_"):
+        with warns(UserWarning, match="targets that need permission"):
             result = instantiate(cfg)
     else:
         result = instantiate(cfg, _execution_whitelist_=policy)
@@ -188,7 +194,7 @@ def test_yaml_safe_dumping_remains_available(target: str, policy: str | None) ->
         "_convert_": "all",
     }
     if policy is None:
-        with warns(UserWarning, match="_execution_whitelist_"):
+        with warns(UserWarning, match="targets that need permission"):
             result = instantiate(cfg)
     else:
         result = instantiate(cfg, _execution_whitelist_=policy)

@@ -441,7 +441,7 @@ def test_alias_expanded_searchpath_cannot_grant(tmp_path: Path) -> None:
         loader(tmp_path).load_configuration(
             "primary", [f"hydra.searchpath=[{extra}]"], RunMode.RUN
         )
-        with pytest.raises(ConfigCompositionException, match="is not authorized"):
+        with pytest.raises(ConfigCompositionException, match="need permission"):
             loader(tmp_path).load_configuration(
                 "primary", [f"sp=[{extra}]"], RunMode.RUN
             )
