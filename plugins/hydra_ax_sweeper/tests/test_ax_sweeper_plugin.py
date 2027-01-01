@@ -1,20 +1,31 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import math
 import os
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
+from hydra.authorization import (
+    UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+    AuthorizationPolicy,
+)
 from hydra.core.plugins import Plugins
 from hydra.plugins.sweeper import Sweeper
 from hydra.test_utils.test_utils import (
     TSweepRunner,
     chdir_plugin_root,
+    check_config_text_is_not_code,
     run_python_script,
 )
 from omegaconf import DictConfig, OmegaConf
 from pytest import mark, raises
 
 from hydra_plugins.hydra_ax_sweeper.ax_sweeper import AxSweeper
+from hydra_plugins.hydra_ax_sweeper.config import (
+    AxConfig,
+    ExperimentConfig,
+    check_expression,
+)
 
 chdir_plugin_root()
 
@@ -488,3 +499,78 @@ def test_example_app(tmpdir: Path) -> None:
     result, _ = run_ax_python_script(cmd)
     assert "banana.x: range=[-5, 5]" in result
     assert "banana.y: range=[-5.0, 10.1]" in result
+
+
+@mark.parametrize(
+    "text",
+    [
+        "objective",
+        "constraint_metric >= 2.1",
+        "quadratic.x + 2*quadratic.y <= -1e-3",
+        "a - b/2 >= .5",
+        " -a ",
+    ],
+)
+def test_expression(text: str) -> None:
+    assert check_expression("parameter_constraints", text) == text
+
+
+@mark.parametrize(
+    "text",
+    [
+        "",
+        "f(x)",
+        "x[0]",
+        "x if y else z",
+        "'a'",
+        "x**9**9",
+        "x == 1",
+        "x < 1",
+        "x; y",
+        "x\ny",
+        "__import__('os')",
+        "x, y",
+        "a..b",
+        "2x",
+        "x @ y",
+        "{}",
+    ],
+)
+@mark.parametrize("key", ["parameter_constraints", "outcome_constraints"])
+def test_invalid_expression_is_refused_in_every_mode(key: str, text: str) -> None:
+    from hydra_plugins.hydra_ax_sweeper._core import CoreAxSweeper
+
+    config = OmegaConf.structured(AxConfig)
+    config.experiment[key] = ["x <= 1", text]
+    for policy in (
+        AuthorizationPolicy(),
+        AuthorizationPolicy(execution_whitelist=UNSAFE_DISABLE_AUTHORIZATION_CHECKS),
+    ):
+        with policy, raises(ValueError, match=f"{key}: invalid expression"):
+            CoreAxSweeper(config, None)
+    config = OmegaConf.structured(AxConfig)
+    config.experiment.objective_name = text
+    with raises(ValueError, match="objective_name: invalid expression"):
+        CoreAxSweeper(config, None)
+
+
+def test_expression_cannot_change_after_the_check(monkeypatch: Any) -> None:
+    from hydra_plugins.hydra_ax_sweeper._core import CoreAxSweeper
+
+    monkeypatch.setenv("HYDRA_TEST_TEXT", "x <= 1")
+    config = OmegaConf.structured(AxConfig)
+    config.experiment.parameter_constraints = ["${oc.env:HYDRA_TEST_TEXT}"]
+    sweeper = CoreAxSweeper(config, None)
+    monkeypatch.setenv("HYDRA_TEST_TEXT", "f(x)")
+    assert sweeper.experiment.parameter_constraints == ["x <= 1"]
+
+
+def test_config_text_is_not_code(tmp_path: Path) -> None:
+    base = "hydra.sweeper.ax_config"
+    keys = [f"{base}.experiment.{f.name}" for f in fields(ExperimentConfig)]
+    check_config_text_is_not_code(
+        tmp_path,
+        ["hydra/sweeper=ax", f"{base}.max_trials=1", "+x=choice(1,2)"],
+        settings=[*keys, f"{base}.params.x.values"],
+        nested=[f"{base}.experiment.status_quo", f"{base}.params", f"{base}.params.x"],
+    )

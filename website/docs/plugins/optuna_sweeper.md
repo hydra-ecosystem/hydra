@@ -279,6 +279,19 @@ For problems with trade-offs between two different objectives, there may be no s
 
 ![Pareto-optimal solutions](/plugins/optuna_sweeper/multi_objective_result.png)
 
+## Samplers and authorization
+
+The samplers of Optuna need no permission in the
+[execution whitelist](../advanced/execution_whitelist.md). There is one exception: with
+`hydra.sweeper.storage`, the CMA-ES sampler needs one, also inside another sampler:
+
+```python
+AuthorizationPolicy(execution_whitelist=["optuna.samplers.CmaEsSampler"])
+```
+
+Hydra 1.4 warns by default when it is missing, and Hydra 1.5 refuses the sampler. A
+sampler or a callback from another package always needs a permission.
+
 ## EXPERIMENTAL:  Custom-Search-Space Optimization
 
 Hydra's Optuna Sweeper allows users to provide a hook for custom search space configuration.

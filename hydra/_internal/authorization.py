@@ -1,19 +1,26 @@
 # SPDX-FileCopyrightText: Contributors to Hydra
 # SPDX-License-Identifier: MIT
 import os
+import shlex
 import sys
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from itertools import takewhile
 from typing import Any, NamedTuple
 
+from omegaconf.errors import OmegaConfBaseException
+
 from hydra._internal.installed_plugins import (
     forget_installed_plugins,
     official_plugins,
 )
-from hydra.errors import ConfigCompositionException, HydraException
+from hydra.errors import (
+    CompactHydraException,
+    ConfigCompositionException,
+    HydraException,
+)
 
 
 class _UnsafeDisableAuthorizationChecks:
@@ -84,7 +91,7 @@ class _Replace:
         return f"replace({list(self.grants)!r})"
 
 
-def replace(grants: Iterable[str]) -> _Replace:
+def replace(grants: Iterable[str | Sequence[str]]) -> _Replace:
     """Replace one category's inherited grants instead of adding to them."""
     if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
         raise TypeError("replace() expects a sequence of grant strings")
@@ -92,9 +99,14 @@ def replace(grants: Iterable[str]) -> _Replace:
     for grant in captured:
         if isinstance(grant, _Replace):
             raise TypeError("replace() values cannot be nested")
-        if type(grant) is not str:
+        if type(grant) is not str and not _is_argument_list(grant):
             raise TypeError(f"Invalid authorization grant {grant!r}: expected a string")
     return _Replace(captured)
+
+
+def _is_argument_list(value: Any) -> bool:
+    """A command as a list of its arguments."""
+    return type(value) in (list, tuple) and all(type(item) is str for item in value)
 
 
 class _CommandLineGrant(str):
@@ -150,6 +162,16 @@ _GRANT_FIELDS: dict[str, _GrantField] = {
         "Python targets that need permission",
         f"{_DOCS}/execution_whitelist/",
     ),
+    "allowed_env_vars": _GrantField(
+        lambda entry: _env_entry(entry),
+        "environment variables that need permission",
+        f"{_DOCS}/authorization/#environment-variables",
+    ),
+    "allowed_commands": _GrantField(
+        str,
+        "commands that need permission",
+        f"{_DOCS}/authorization/#commands",
+    ),
 }
 
 
@@ -182,6 +204,11 @@ def _normalize_field(field: str, value: Any) -> Any:
     if isinstance(grants, (str, bytes)) or not isinstance(grants, Iterable):
         raise TypeError(f"Invalid {field}: expected a sequence of strings")
     captured = tuple(grants)
+    if field == "allowed_commands":
+        # A list and its shell text are the same permission.
+        captured = tuple(
+            _command_text(c) if _is_argument_list(c) else c for c in captured
+        )
     for grant in captured:
         if type(grant) is not str or grant == "":
             raise TypeError(
@@ -212,6 +239,8 @@ class _Delta(NamedTuple):
     allowed_search_path_entries: Any = None
     allowed_plugins: Any = None
     execution_whitelist: Any = None
+    allowed_env_vars: Any = None
+    allowed_commands: Any = None
     legacy_plugin_discovery: bool | None = None
     authorize_from_overrides: bool | None = None
     # Trusted Plugins.register() class grants, only in an effective policy. A
@@ -486,6 +515,8 @@ class AuthorizationPolicy(_Activation):
         allowed_search_path_entries: Any = None,
         allowed_plugins: Any = None,
         execution_whitelist: Any = None,
+        allowed_env_vars: Any = None,
+        allowed_commands: Any = None,
         legacy_plugin_discovery: bool | None = None,
         authorize_from_overrides: bool | None = None,
     ) -> None:
@@ -500,6 +531,8 @@ class AuthorizationPolicy(_Activation):
             "allowed_search_path_entries": allowed_search_path_entries,
             "allowed_plugins": allowed_plugins,
             "execution_whitelist": execution_whitelist,
+            "allowed_env_vars": allowed_env_vars,
+            "allowed_commands": allowed_commands,
         }
         super().__init__(
             _Delta(
@@ -723,6 +756,69 @@ def _authorize_sources(elements: Iterable[Any]) -> None:
     if asked:
         paths = [element.path for element, _ in asked]
         _report(field, paths, policy, ConfigCompositionException)
+
+
+def _env_entry(entry: str) -> str:
+    if "=" in entry or "\0" in entry:
+        raise TypeError(
+            f"Invalid allowed_env_vars entry {entry!r}: expected the name of a variable"
+        )
+    return entry
+
+
+def _authorize_env(variables: Mapping[Any, Any]) -> None:
+    """Check the names that a config sets, all together, before any of them is set.
+
+    A variable that already has the value needs no permission: env_copy sets those.
+    """
+    field = "allowed_env_vars"
+    policy = _effective_policy()
+    granted = policy.granted(field)
+    if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return
+    names = []
+    for name in variables:
+        try:
+            unchanged = os.environ.get(str(name)) == str(variables[name])
+        except OmegaConfBaseException:
+            unchanged = False  # Known only in the job, for example the job number.
+        if not unchanged and (granted is LEGACY or str(name) not in granted):
+            names.append(str(name))
+    if names:
+        _report(field, names, policy, CompactHydraException)
+
+
+def _command_text(command: Any) -> str:
+    text = command if isinstance(command, str) else shlex.join(command)
+    if not text:
+        raise ValueError("A command must not be empty")
+    return text
+
+
+def _authorize_commands(commands: Iterable[str | Sequence[str]]) -> None:
+    """Check commands from a config, and report all that need permission together."""
+    field = "allowed_commands"
+    policy = _effective_policy()
+    granted = policy.granted(field)
+    asked = [_command_text(command) for command in commands]
+    if granted is UNSAFE_DISABLE_AUTHORIZATION_CHECKS:
+        return
+    if granted is not LEGACY:
+        asked = [command for command in asked if command not in granted]
+    if asked:
+        _report(field, asked, policy, CompactHydraException)
+
+
+def authorize_command(command: str | Sequence[str]) -> None:
+    """Check a command that comes from a config, just before you run it.
+
+    It returns, warns or raises, and does not change or run the command.
+
+    :param command: the text for an ``sh`` shell, or the list of arguments. A list is
+           compared as its ``shlex.join()`` text. For another shell, pass the complete
+           list, for example ``["cmd", "/c", "dir"]``.
+    """
+    _authorize_commands([command])
 
 
 class _AuthorizationBootstrap(NamedTuple):

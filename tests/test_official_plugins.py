@@ -32,8 +32,8 @@ from hydra.plugins.sweeper import Sweeper
 
 JOBLIB = "hydra_plugins.hydra_joblib_launcher.joblib_launcher:JoblibLauncher"
 PACKAGE, MINIMUM = _OFFICIAL[JOBLIB]
-# These get a row in the slice that adds their safeguard, or never (Ray).
-PENDING = {"submitit_local", "submitit_slurm", "optuna", "ax", "rq", "ray", "ray_aws"}
+# These need an explicit permission.
+NOT_IN_TABLE = {"ray", "ray_aws"}
 
 
 class Joblib(BasicLauncher):
@@ -286,14 +286,14 @@ def test_table_equals_the_entry_points_of_the_repository() -> None:
         entries = ast.literal_eval(values["entry_points"])["hydra.plugins"]
         for name, value in (entry.split(" = ") for entry in entries):
             names.add(name)
-            if name not in PENDING:
+            if name not in NOT_IN_TABLE:
                 init = next(setup.parent.glob("hydra_plugins/*/__init__.py"))
                 version = init.read_text(encoding="utf-8").split('"')[1]
                 declared[value] = (package, version)
     assert {k: package for k, (package, _) in _OFFICIAL.items()} == {
         k: package for k, (package, _) in declared.items()
     }
-    assert PENDING < names
+    assert NOT_IN_TABLE < names
     for identity, (_, version) in declared.items():
         current, minimum = _version_key(version), _version_key(_OFFICIAL[identity][1])
         assert current is not None and minimum is not None and current >= minimum

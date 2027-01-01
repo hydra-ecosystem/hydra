@@ -366,6 +366,7 @@ class OptunaSweeperImpl(Sweeper):
                 trials, search_space_distributions, fixed_params, fixed_overrides
             )
 
+            self.validate_batch_is_legal(overrides)
             returns = self.launcher.launch(overrides, initial_job_idx=self.job_idx)
             self.job_idx += len(returns)
             failures = []

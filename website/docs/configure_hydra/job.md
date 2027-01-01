@@ -102,6 +102,10 @@ hydra:
       RANK: ${hydra:job.num}
 ```
 
+The application must [permit each name](../advanced/authorization.md#environment-variables).
+Hydra 1.4 warns by default when a permission is missing, and Hydra 1.5 refuses to start the
+job.
+
 ### hydra.job.env_copy
 In some cases you want to automatically copy local environment variables to the running job environment variables.
 This is particularly useful for remote runs.
@@ -111,3 +115,4 @@ hydra:
     env_copy:
       - AWS_KEY
 ```
+A copied variable needs no permission.

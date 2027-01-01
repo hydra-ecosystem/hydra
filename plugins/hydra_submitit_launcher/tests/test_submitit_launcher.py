@@ -1,22 +1,32 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import inspect
+import shlex
+from dataclasses import fields
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import submitit
+from hydra.authorization import AuthorizationPolicy
 from hydra.core.plugins import Plugins
+from hydra.errors import HydraException
 from hydra.plugins.launcher import Launcher
 from hydra.test_utils.launcher_common_tests import (
     IntegrationTestSuite,
     LauncherTestSuite,
 )
-from hydra.test_utils.test_utils import chdir_plugin_root, run_python_script
+from hydra.test_utils.test_utils import (
+    chdir_plugin_root,
+    check_config_text_is_not_code,
+    run_python_script,
+)
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 from pytest import mark, raises
+from submitit.slurm.slurm import _make_sbatch_string
 
 from hydra_plugins.hydra_submitit_launcher import submitit_launcher
-from hydra_plugins.hydra_submitit_launcher.config import SlurmQueueConf
+from hydra_plugins.hydra_submitit_launcher.config import LocalQueueConf, SlurmQueueConf
 
 chdir_plugin_root()
 
@@ -230,3 +240,96 @@ def test_resubmission_carries_authorization_bootstrap() -> None:
     bootstrap = resubmitted.function.hydra_context.authorization_bootstrap
     assert bootstrap == context.authorization_bootstrap
     assert resubmitted.args[-1]["authorization_bootstrap"] == bootstrap
+
+
+COMMANDS = {
+    "python": "singularity exec image python",
+    "setup": ["module load x", "export A=1"],
+    "teardown": ["rm -rf x"],
+    "srun_args": ["--qos=high prio"],
+    "additional_parameters": {"mail_user": "a b", "exclusive": True},
+}
+# The same entries as an application writes them.
+ALLOWED = [
+    "singularity exec image python",
+    "module load x",
+    "export A=1",
+    "rm -rf x",
+    ["--qos=high prio"],
+    ["--mail-user=a b"],
+    "--exclusive",
+]
+TEXT = [f.name for f in fields(SlurmQueueConf) if f.type in (str, "str", str | None)]
+
+
+def test_one_message_lists_all_commands() -> None:
+    check = submitit_launcher._authorize_settings
+    with AuthorizationPolicy(allowed_commands=[]):
+        with raises(HydraException) as error:
+            check(COMMANDS)
+        # The ordinary settings need no permission.
+        check(vars(SlurmQueueConf(name="a", submitit_folder="b", comment="a 'b'")))
+    lines = str(error.value).splitlines()[1:-1]
+    assert len(lines) == len(ALLOWED)
+    with AuthorizationPolicy(allowed_commands=ALLOWED):
+        check(COMMANDS)
+        with raises(HydraException, match="--mail-user=other"):
+            check({"additional_parameters": {"mail-user": "other"}})
+
+
+def test_refused_before_the_executor_is_created(tmp_path: Path) -> None:
+    launcher = submitit_launcher.SlurmLauncher(submitit_folder="x", **COMMANDS)
+    launcher.config = OmegaConf.create({"hydra": {"sweep": {"dir": str(tmp_path)}}})
+    with patch("submitit.AutoExecutor") as executor:
+        with AuthorizationPolicy(allowed_commands=[]):
+            with raises(HydraException, match="module load x"):
+                launcher.launch([["a=1"]], 0)
+    executor.assert_not_called()
+
+
+@mark.parametrize("line_break", ["\n", "\r", "\r\n", "\0"])
+@mark.parametrize("key", [*TEXT, "wckey"])
+def test_text_cannot_end_its_line(key: str, line_break: str) -> None:
+    if key == "python":
+        return  # A command of its own, with a permission for its complete text.
+    with raises(ValueError, match=f"{key} must not contain a line break"):
+        submitit_launcher._authorize_settings({key: f"a{line_break}id"})
+    with AuthorizationPolicy(allowed_commands=[[f"--{key}=a{line_break}id"]]):
+        with raises(ValueError, match="must not contain a line break"):
+            submitit_launcher._authorize_settings(
+                {"additional_parameters": {key: f"a{line_break}id"}}
+            )
+
+
+@mark.parametrize("name", ["a b", "a=b", "a\nid", "", "a;id"])
+def test_name_of_an_additional_parameter(name: str) -> None:
+    with raises(ValueError, match="invalid name"):
+        submitit_launcher._authorize_settings({"additional_parameters": {name: "x"}})
+
+
+def test_text_is_one_option_of_sbatch() -> None:
+    text = "a --wrap=id 'b\" $(id) #"
+    names = inspect.signature(_make_sbatch_string).parameters
+    keys = [key for key in TEXT if key in names and key not in ("python",)]
+    assert {"partition", "comment", "account"} < set(keys)
+    settings: dict[str, Any] = dict.fromkeys([*keys, "job_name"], text)
+    script = _make_sbatch_string(command="run", folder="x", **settings)
+    options = [x for x in script.splitlines() if x.startswith("#SBATCH ")]
+    parsed = [shlex.split(option.removeprefix("#SBATCH ")) for option in options]
+    assert all(len(option) == 1 for option in parsed)
+    for key in keys:
+        assert [f"--{key.replace('_', '-')}={text}"] in parsed
+
+
+def test_config_text_is_not_code(tmp_path: Path) -> None:
+    keys = [f"hydra.launcher.{f.name}" for f in fields(LocalQueueConf)]
+    check_config_text_is_not_code(
+        tmp_path,
+        ["hydra/launcher=submitit_local", "+x=1"],
+        settings=[
+            *(key for key in keys if not key.endswith("_target_")),
+            "hydra.launcher.python",
+            "hydra.launcher.setup",
+        ],
+        nested=["hydra.launcher.additional_parameters", "hydra.launcher.setup"],
+    )

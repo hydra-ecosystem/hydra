@@ -139,3 +139,7 @@ ax_config:
   params: {}
 ```
 There are several standard approaches for configuring plugins. Check [this page](../patterns/configuring_plugins.md) for more information.
+
+`objective_name`, `parameter_constraints` and `outcome_constraints` are expressions. They
+can have names, numbers, `+ - * /`, `<=` and `>=`, for example `quadratic.x + 2*quadratic.y <= 10`.
+Anything else is an error.

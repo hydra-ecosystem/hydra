@@ -1,11 +1,15 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import logging
 import os
+import re
 from abc import abstractmethod
 from pathlib import Path
 from typing import Any, Sequence
 
-from hydra._internal.authorization import authorization_worker_context
+from hydra._internal.authorization import (
+    _authorize_commands,
+    authorization_worker_context,
+)
 from hydra.core.singleton import Singleton
 from hydra.core.utils import JobReturn, filter_overrides, run_job, setup_globals
 from hydra.plugins.launcher import Launcher
@@ -15,6 +19,40 @@ from omegaconf import DictConfig, OmegaConf, open_dict
 from .config import BaseQueueConf
 
 log = logging.getLogger(__name__)
+
+
+# Settings that hold commands. "teardown" is not in the config classes, but submitit has it.
+_COMMAND_LINES = ("setup", "teardown")
+_COMMAND_KEYS = ("python", *_COMMAND_LINES, "srun_args", "additional_parameters")
+
+
+def _check_text(key: str, value: Any) -> None:
+    """Refuse text that would end its line in the batch script and start a command."""
+    if re.search(r"[\r\n\0]", str(value)):
+        raise ValueError(f"hydra.launcher.{key} must not contain a line break")
+
+
+def _authorize_settings(params: dict[str, Any]) -> None:
+    """Check the settings that submitit puts into a command, before it is created."""
+    commands: list[str | list[str]] = []
+    if params.get("python") is not None:
+        commands.append(str(params["python"]))
+    for key in _COMMAND_LINES:
+        commands += [str(line) for line in params.get(key) or ()]
+    commands += [[str(argument)] for argument in params.get("srun_args") or ()]
+    for key, value in (params.get("additional_parameters") or {}).items():
+        if re.fullmatch(r"[A-Za-z0-9_-]+", str(key)) is None:
+            raise ValueError(
+                f"hydra.launcher.additional_parameters: invalid name {str(key)!r}"
+            )
+        _check_text(f"additional_parameters.{key}", value)
+        # As submitit writes it.
+        option = "--" + str(key).replace("_", "-")
+        commands.append([option if value is True else f"{option}={value}"])
+    for key, value in params.items():
+        if key not in _COMMAND_KEYS:
+            _check_text(key, value)
+    _authorize_commands(commands)
 
 
 class BaseSubmititLauncher(Launcher):
@@ -101,6 +139,7 @@ class BaseSubmititLauncher(Launcher):
         num_jobs = len(job_overrides)
         assert num_jobs > 0
         params = self.params
+        _authorize_settings(params)
         # build executor
         init_params = {"folder": self.params["submitit_folder"]}
         specific_init_keys = {"max_num_timeout", "python"}

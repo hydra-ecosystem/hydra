@@ -1,8 +1,28 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 from hydra.core.config_store import ConfigStore
+
+# Signs, then a name (also a.b) or a number.
+_OPERAND = (
+    r"(?:[ \t]*[+-])*[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*"
+    r"|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)"
+)
+_EXPRESSION = re.compile(
+    rf"{_OPERAND}(?:[ \t]*(?:<=|>=|[+*/-]){_OPERAND})*[ \t]*", re.ASCII
+)
+
+
+def check_expression(key: str, text: str) -> str:
+    """Accept arithmetic on names and numbers. Ax evaluates this text."""
+    if _EXPRESSION.fullmatch(text) is None:
+        raise ValueError(
+            f"hydra.sweeper.ax_config.experiment.{key}: invalid expression {text!r}. "
+            "It can have names, numbers, + - * /, <= and >="
+        )
+    return text
 
 
 @dataclass

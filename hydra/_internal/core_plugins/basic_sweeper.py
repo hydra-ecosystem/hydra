@@ -164,18 +164,20 @@ class BasicSweeper(Sweeper):
         sweep_dir.mkdir(parents=True, exist_ok=True)
         OmegaConf.save(self.config, sweep_dir / "multirun.yaml")
 
+        # Validate that jobs can be safely composed, before the first one starts.
+        # This can be a bit slow for large jobs. can potentially allow disabling from the config.
+        jobs = [job for batch in self.overrides for job in batch]
+        tic = time.perf_counter()
+        self.validate_batch_is_legal(jobs)
+        elapsed = time.perf_counter() - tic
+        log.debug(
+            f"Validated configs of {len(jobs)} jobs in {elapsed:0.2f} seconds, "
+            f"{len(jobs) / elapsed:.2f} / second)"
+        )
+
         initial_job_idx = 0
         while not self.is_done():
             batch = self.get_job_batch()
-            tic = time.perf_counter()
-            # Validate that jobs can be safely composed. This catches composition errors early.
-            # This can be a bit slow for large jobs. can potentially allow disabling from the config.
-            self.validate_batch_is_legal(batch)
-            elapsed = time.perf_counter() - tic
-            log.debug(
-                f"Validated configs of {len(batch)} jobs in {elapsed:0.2f} seconds, "
-                f"{len(batch) / elapsed:.2f} / second)"
-            )
             results = self.launcher.launch(batch, initial_job_idx=initial_job_idx)
 
             for r in results:

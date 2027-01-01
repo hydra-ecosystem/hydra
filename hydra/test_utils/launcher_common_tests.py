@@ -14,11 +14,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from omegaconf import DictConfig, OmegaConf
-from pytest import mark, param, raises
+from pytest import mark, param, raises, skip
 
 from hydra import TaskFunction
 from hydra._internal._locate import _locate
 from hydra._internal.authorization import (
+    _GRANT_FIELDS,
     _SCOPES,
     LEGACY,
     AuthorizationPolicy,
@@ -421,6 +422,39 @@ class LauncherTestSuite:
             assert _SCOPES.get() == scopes
             assert Singleton._instances is instances
         assert not marker.exists(), "a worker scanned the hydra_plugins namespace"
+
+    @mark.parametrize("field", [*_GRANT_FIELDS, "all"])
+    def test_launcher_without_policy_support_refuses(
+        self,
+        hydra_sweep_runner: TSweepRunner,
+        launcher_name: str,
+        overrides: list[str],
+        tmpdir: Path,
+        field: str,
+    ) -> None:
+        """A launcher that cannot carry the policy starts no job while one is checked."""
+        _, launcher_class = _plugin_selector("hydra/launcher", launcher_name)
+        if launcher_class.supports_authorization_bootstrap:
+            skip("The launcher installs the policy in its workers")
+        sweep = hydra_sweep_runner(
+            calling_file=None,
+            calling_module="hydra.test_utils.a_module",
+            task_function=_report_worker_policy,
+            config_path="configs",
+            config_name="compose.yaml",
+            overrides=["hydra/launcher=" + launcher_name, "+a=0,1"] + overrides,
+            temp_dir=tmpdir,
+        )
+        lists: dict[str, Any] = {field: []}
+        policy = (
+            AuthorizationPolicy.strict()
+            if field == "all"
+            else AuthorizationPolicy(**lists)
+        )
+        Plugins.instance().register(launcher_class)
+        with policy, raises(HydraException, match="worker authorization bootstrap"):
+            with sweep:
+                pass
 
 
 @mark.usefixtures("hydra_restore_singletons")
