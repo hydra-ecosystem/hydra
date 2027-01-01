@@ -1,1 +1,1 @@
-Keep file and package config reads and listings inside their source roots.
+Refuse absolute config paths and '..' above the root of a config source.

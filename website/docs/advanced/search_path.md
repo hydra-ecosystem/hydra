@@ -64,6 +64,24 @@ literal `hydra.searchpath` overrides. A `hydra.searchpath` list in a config file
 requests sources; under a checked
 [authorization policy](authorization.md#config-sources) it needs a grant.
 
+### Links in config folders
+
+Hydra follows symbolic links and Windows junctions in the folders and packages that
+it searches, also when they lead outside the folder. Use a link to share a config
+group between applications:
+
+```bash
+$ ln -s ~/shared/db conf/db
+```
+
+A linked folder is a part of the source that contains the link. It does not become a
+config source of its own. A config path itself is always relative to its source:
+absolute paths, and `..` above the root of the source, are errors.
+
+A link lets a config use every YAML file that Hydra can read there. Look at the links
+of a project that you download before you run it. Everyone who can change the target
+of a link can change your configuration.
+
 ### Adding sources with `hydra.searchpath`
 
 Set `hydra.searchpath` in the primary config to find configs in additional

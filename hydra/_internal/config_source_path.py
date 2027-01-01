@@ -10,32 +10,37 @@ from hydra.plugins.config_source import ConfigLoadError
 
 
 class ConfigPathOutsideRootError(ConfigLoadError):
-    """A config path resolves outside its selected source root."""
+    """A config path is absolute, or leaves its source root with '..'."""
+
+
+def relative_config_path(config_path: str) -> str:
+    """Check a config path as text, and return it without '.' and '..' parts.
+
+    Links are not looked at. They are followed when the path is used.
+    """
+    rooted = config_path.startswith(("/", "\\"))
+    parts: list[str] = []
+    for part in config_path.replace(os.sep, "/").split("/"):
+        # On Windows a drive starts a new path, also after another part, and
+        # '..' with more dots or spaces can mean '..'.
+        special = ntpath.splitdrive(part)[0] or (
+            part not in ("", ".", "..") and not part.strip(". ")
+        )
+        if rooted or special or (part == ".." and not parts):
+            raise ConfigPathOutsideRootError(
+                f"Config path '{config_path}' is outside its source root"
+            )
+        if part == "..":
+            parts.pop()
+        elif part not in ("", "."):
+            parts.append(part)
+    return "/".join(parts)
 
 
 def resolve_file_path(root: str, config_path: str) -> str:
-    """Resolve a config path within a fixed filesystem source root."""
-    try:
-        candidate = os.path.realpath(os.path.join(root, config_path))
-    except (OSError, ValueError) as error:
-        raise ConfigLoadError(
-            f"Cannot resolve config path '{config_path}' within source root '{root}'"
-        ) from error
-    try:
-        common = os.path.commonpath([candidate, root])
-        if os.path.normcase(common) == os.path.normcase(root) and (
-            common == root or os.path.samefile(common, root)
-        ):
-            return candidate
-    except ValueError:
-        pass
-    except OSError as error:
-        raise ConfigLoadError(
-            f"Cannot resolve config path '{config_path}' within source root '{root}'"
-        ) from error
-    raise ConfigPathOutsideRootError(
-        f"Config path '{config_path}' resolves outside source root '{root}'"
-    )
+    """Return the path of a config below a filesystem source root."""
+    relative = relative_config_path(config_path)
+    return os.path.join(root, relative) if relative else root
 
 
 def package_resource_root(root: Any) -> Any:
@@ -57,28 +62,15 @@ def _require_traversable(resource: Any, *, reading: bool = False) -> None:
 
 
 def resolve_package_path(root: Any, config_path: str) -> Any:
-    """Resolve beneath the established native, archive or trusted virtual root."""
+    """Return the resource of a config below a native, archive or virtual root."""
     if isinstance(root, Path):
         return Path(resolve_file_path(str(root), config_path))
-    if (
-        "\\" in config_path
-        or config_path.startswith("/")
-        or ntpath.splitdrive(config_path)[0]
-    ):
+    if "\\" in config_path:
         raise ConfigPathOutsideRootError(
             f"Config path '{config_path}' is outside the package resource root"
         )
-    parts: list[str] = []
-    for part in config_path.split("/"):
-        if part == "..":
-            if not parts:
-                raise ConfigPathOutsideRootError(
-                    f"Config path '{config_path}' is outside the package resource root"
-                )
-            parts.pop()
-        elif part and part != ".":
-            parts.append(part)
-    resource = root.joinpath("/".join(parts)) if parts else root
+    relative = relative_config_path(config_path)
+    resource = root.joinpath(relative) if relative else root
     if not isinstance(root, zipfile.Path) and isinstance(
         resource, (Path, zipfile.Path)
     ):
