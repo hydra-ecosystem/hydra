@@ -4,7 +4,6 @@ import time
 import uuid
 from base64 import b64decode
 from binascii import Error as BinasciiError
-from pathlib import Path
 from pickle import UnpicklingError
 from typing import Any, Sequence, cast
 
@@ -13,6 +12,7 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.core.singleton import Singleton
 from hydra.core.utils import (
     JobReturn,
+    _create_dir,
     configure_log,
     filter_overrides,
     run_job,
@@ -84,8 +84,7 @@ def launch(
             launcher.config.hydra.verbose,
             execution_whitelist=execution_whitelist,
         )
-    sweep_dir = Path(str(launcher.config.hydra.sweep.dir))
-    sweep_dir.mkdir(parents=True, exist_ok=True)
+    sweep_dir = _create_dir(launcher.config.hydra.sweep.dir)
 
     # RQ configuration
     rq_cfg = launcher.rq

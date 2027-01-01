@@ -42,8 +42,9 @@ disable_existing_loggers: false
 <summary>Security considerations</summary>
 
 The execution whitelist controls which Python components logging configuration
-can select. It does not restrict file destinations or sandbox an authorized
-component's behavior.
+can select. It does not sandbox an authorized component's behavior. The
+[output folders](../advanced/authorization.md#log-files) control where log files can be,
+also for a handler that you authorize.
 
 Authorize custom logging components with an execution whitelist supplied by
 trusted Python code:

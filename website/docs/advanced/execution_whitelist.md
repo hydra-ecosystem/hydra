@@ -105,8 +105,8 @@ narrower prefixes for shared namespaces.
 
 The execution whitelist controls which Python components logging configuration
 can select. Hydra automatically permits its built-in logging components,
-including `logging.FileHandler`. This does not restrict file destinations or
-sandbox an authorized component's behavior.
+including `logging.FileHandler`. This does not sandbox an authorized component's
+behavior. The [output folders](authorization.md#log-files) control where log files can be.
 
 When Hydra configures Python logging, its use of
 `logging.config.dictConfig()` can import handler `class` values and call

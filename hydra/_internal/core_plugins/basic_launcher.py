@@ -1,7 +1,6 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
 import logging
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Sequence
 
 from omegaconf import DictConfig, open_dict
@@ -10,6 +9,7 @@ from hydra._internal.authorization import authorization_worker_context
 from hydra.core.config_store import ConfigStore
 from hydra.core.utils import (
     JobReturn,
+    _create_dir,
     configure_log,
     filter_overrides,
     run_job,
@@ -64,8 +64,7 @@ class BasicLauncher(Launcher):
             self.config.hydra.verbose,
             execution_whitelist=self.hydra_context.execution_whitelist,
         )
-        sweep_dir = self.config.hydra.sweep.dir
-        Path(str(sweep_dir)).mkdir(parents=True, exist_ok=True)
+        _create_dir(self.config.hydra.sweep.dir)
         log.info(f"Launching {len(job_overrides)} jobs locally")
         runs: list[JobReturn] = []
         for idx, overrides in enumerate(job_overrides):

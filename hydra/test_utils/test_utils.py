@@ -508,3 +508,47 @@ def check_config_text_is_not_code(
     assert (directory / "job").exists()
     assert f"refused {sweep[-1]}" not in out.splitlines()
     assert not (directory / "ran").exists()
+
+
+_OUTPUT_APP = """
+import os
+import sys
+
+import hydra
+from hydra.authorization import AuthorizationPolicy
+
+os.chdir(os.path.dirname(os.path.abspath(sys.argv[0])))
+
+
+@hydra.main(config_path="conf", config_name="config")
+def app(cfg):
+    return 1.0
+
+
+if __name__ == "__main__":
+    with AuthorizationPolicy.strict():
+        app()
+"""
+
+
+def check_output_folder(
+    directory: Path, overrides: list[str], key: str, value: str
+) -> None:
+    """A plugin works in the default folders, and refuses another one from a config."""
+    app = directory / "app.py"
+    app.write_text(_OUTPUT_APP, encoding="utf-8")
+    (directory / "conf").mkdir()
+    config = directory / "conf" / "config.yaml"
+    config.write_text("{}", encoding="utf-8")
+    command = [str(app), "-m", *overrides]
+    run_python_script(command, allow_warnings=True)
+    assert list(directory.glob("multirun/**/.hydra"))
+    # In the config, because a typed folder is a permission.
+    config.write_text(f"wanted: '{value}'\n", encoding="utf-8")
+    _, err = run_python_script(
+        [*command, f"++{key}=${{wanted}}"],
+        allow_warnings=True,
+        print_error=False,
+        raise_exception=False,
+    )
+    assert "output locations that need permission" in err

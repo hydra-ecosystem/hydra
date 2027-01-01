@@ -17,12 +17,13 @@ from hydra.authorization import AuthorizationPolicy
 from hydra.core.override_parser.overrides_parser import OverridesParser
 from hydra.core.override_parser.types import RangeSweep
 from hydra.core.plugins import Plugins
-from hydra.errors import InstantiationException
+from hydra.errors import HydraException, InstantiationException
 from hydra.plugins.sweeper import Sweeper
 from hydra.test_utils.test_utils import (
     TSweepRunner,
     chdir_plugin_root,
     check_config_text_is_not_code,
+    check_output_folder,
     run_process,
     run_python_script,
 )
@@ -850,3 +851,42 @@ def test_config_text_is_not_code(tmp_path: Path) -> None:
             f"{sweeper}.sampler.constraints_func",
         ],
     )
+
+
+@mark.parametrize("scheme", ["sqlite", "sqlite+pysqlite"])
+def test_file_of_an_sqlite_storage(
+    scheme: str, tmp_path: Path, monkeypatch: Any, hydra_restore_singletons: Any
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    check = _impl._authorize_storage
+    inside = (tmp_path / "outputs" / "db").resolve().as_posix()
+    with AuthorizationPolicy.strict():
+        for memory in (None, f"{scheme}://", f"{scheme}:///:memory:"):
+            assert check(memory) == memory
+        assert check("mysql://u:p@host/db") == "mysql://u:p@host/db"
+        for text in ("outputs/db", "outputs/../outputs/db", inside):
+            url = check(f"{scheme}:///{text}?timeout=5")
+            assert url.startswith(f"{scheme}:///") and url.endswith("?timeout=5")
+            assert inside.replace(":", "%3A") in url or inside in url.replace("\\", "/")
+        for text in (
+            "db",
+            "outputs/../db",
+            f"{tmp_path.as_posix()}/db",
+            "file:outputs/db?uri=true",
+            "file:db?mode=rwc&uri=true",
+            "outputs/db?uri=true",
+        ):
+            with raises(HydraException, match="output locations that need permission"):
+                check(f"{scheme}:///{text}")
+
+
+def test_output_folders_are_checked(tmp_path: Path) -> None:
+    (tmp_path / "work").mkdir()
+    storage = f"sqlite:///{(tmp_path / 'other.db').as_posix()}"
+    check_output_folder(
+        tmp_path / "work",
+        ["hydra/sweeper=optuna", "hydra.sweeper.n_trials=2", "+x=choice(1,2)"],
+        "hydra.sweeper.storage",
+        storage,
+    )
+    assert not (tmp_path / "other.db").exists()

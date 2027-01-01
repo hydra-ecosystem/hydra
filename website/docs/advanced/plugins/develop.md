@@ -94,6 +94,23 @@ def launch(self, job_overrides, initial_job_idx):
 - Text that is only data in a fixed command needs no permission, but it must stay data.
   Quote it, and refuse line breaks and a leading `-` where they have a meaning.
 
+### Output files
+
+When your plugin creates or changes a file or folder that a config names, check it just
+before, and write to the path that you get back:
+
+```python
+from pathlib import Path
+
+from hydra.authorization import authorize_output_path
+
+folder = Path(authorize_output_path(config.hydra.sweep.dir))
+folder.mkdir(parents=True, exist_ok=True)
+```
+
+It resolves links, and warns or raises like the other checks. Check a folder also when you
+give it to a library.
+
 ## Launcher worker authorization
 
 A launcher that runs jobs in other processes or on other hosts must run each

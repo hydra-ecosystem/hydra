@@ -16,7 +16,6 @@ from typing import Any, Generator, cast
 
 from omegaconf import DictConfig, OmegaConf
 from pytest import (
-    CaptureFixture,
     MonkeyPatch,
     fixture,
     importorskip,
@@ -574,10 +573,7 @@ def test_logging_str_format_style_factory_is_permanently_blocked() -> None:
     assert "cannot be authorized" in str(cause)
 
 
-def test_logging_drops_non_formatter_factory_result(
-    monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("HYDRA_SECURITY_PROBE", "sentinel-secret")
+def test_logging_refuses_non_formatter_factory_result() -> None:
     config = OmegaConf.create(
         {
             "version": 1,
@@ -597,23 +593,12 @@ def test_logging_drops_non_formatter_factory_result(
 
     with (
         execution_whitelist("builtins.str"),
-        warns(
-            UserWarning,
-            match="returned str instead of logging.Formatter; ignoring",
-        ),
+        raises(ValueError, match="returned str instead of logging.Formatter"),
     ):
         configure_log(config)
 
-    handler = logging.getLogger().handlers[0]
-    assert handler.formatter is None
-    logging.getLogger().info(test_logging_drops_non_formatter_factory_result)
-    assert "sentinel-secret" not in capsys.readouterr().err
 
-
-def test_logging_drops_non_formatter_class_result(
-    monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("HYDRA_SECURITY_PROBE", "sentinel-secret")
+def test_logging_refuses_non_formatter_class_result() -> None:
     config = OmegaConf.create(
         {
             "version": 1,
@@ -635,17 +620,9 @@ def test_logging_drops_non_formatter_class_result(
 
     with (
         execution_whitelist("builtins.str"),
-        warns(
-            UserWarning,
-            match="returned str instead of logging.Formatter; ignoring",
-        ),
+        raises(ValueError, match="returned str instead of logging.Formatter"),
     ):
         configure_log(config)
-
-    handler = logging.getLogger().handlers[0]
-    assert handler.formatter is None
-    logging.getLogger().info(test_logging_drops_non_formatter_class_result)
-    assert "sentinel-secret" not in capsys.readouterr().err
 
 
 @mark.parametrize(
