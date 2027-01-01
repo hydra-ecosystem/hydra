@@ -1,1 +1,1 @@
-Warn when a config source or a plugin without an entry point needs permission.
+Warn when config sources or unofficial plugins need permission.

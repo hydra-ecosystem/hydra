@@ -9,6 +9,9 @@ import GithubLink from "@site/src/components/GithubLink"
 Hydra can be extended via plugins.
 The example plugins <GithubLink to="examples/plugins">here</GithubLink> can help you get started with plugin development.
 
+Some plugins of the Hydra project work without a permission. Any other plugin needs one in
+the [authorization policy](../authorization.md#plugins) of the application.
+
 ## Plugin types
 Hydra has several plugin types:
 ### Sweeper

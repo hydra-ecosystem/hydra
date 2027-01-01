@@ -40,7 +40,7 @@ from hydra.authorization import (
 
 policy = AuthorizationPolicy(
     allowed_search_path_entries=["pkg://my_app.extra_conf", "file:///opt/shared/conf"],
-    allowed_plugins=["joblib"],
+    allowed_plugins=["my_launcher"],
     execution_whitelist=["my_app.models.*"],
 )
 ```
@@ -72,7 +72,7 @@ A policy is a context manager. Policies nest; leaving a policy restores the
 previous one.
 
 ```python
-with AuthorizationPolicy(allowed_plugins=["joblib"]):
+with AuthorizationPolicy(allowed_plugins=["my_launcher"]):
     ...
 ```
 
@@ -99,10 +99,11 @@ with AuthorizationPolicy.strict():
 each permission comes from. It reads no config and loads no plugin:
 
 ```text
-$ python my_app.py --authorize-plugin joblib --info authorization
+$ python my_app.py --authorize-plugin my_launcher --info authorization
 allowed_search_path_entries: warns only
 allowed_plugins: checked
-  joblib (command line)
+  hydra_plugins.hydra_joblib_launcher.joblib_launcher:JoblibLauncher (default)
+  my_launcher (command line)
 execution_whitelist: warns only
 legacy_plugin_discovery: not set
 authorize_from_overrides: not set
@@ -275,17 +276,38 @@ def app(cfg): ...
 
 ## Plugins
 
-Select plugins by installed entry-point name or by `module:attribute`:
+### Official plugins
+
+These plugins of the Hydra project need no permission:
+
+| Plugin | Package | From version |
+| --- | --- | --- |
+| [`colorlog`](../plugins/colorlog.md) | `hydra-colorlog` | 1.4.0rc5 |
+| [`joblib`](../plugins/joblib_launcher.md) | `hydra-joblib-launcher` | 1.4.0rc5 |
+| [`nevergrad`](../plugins/nevergrad_sweeper.md) | `hydra-nevergrad-sweeper` | 1.4.0rc5 |
+
+Their settings cannot make them run code. Hydra checks the package, its version and the
+class in the installed metadata before it imports the plugin. An older release needs an
+upgrade, or a permission like any other plugin. `replace([])` allows none of them. If
+one of them is installed but broken, Hydra warns and continues without it.
+
+Hydra trusts what the metadata says. This does not protect you from a harmful package
+that you install.
+
+### Other plugins
+
+Select a plugin by its installed entry-point name or by `module:attribute`. A list adds to
+the official plugins:
 
 ```python
-AuthorizationPolicy(allowed_plugins=["joblib", "my_pkg.plugins:MyLauncher"])
+AuthorizationPolicy(allowed_plugins=["my_launcher", "my_pkg.plugins:MySweeper"])
 ```
 
 On the command line, `--authorize-plugin` adds selections. Repeat it or pass a
 comma-separated list:
 
 ```shell
-python my_app.py --authorize-plugin joblib --authorize-plugin a,b -m ...
+python my_app.py --authorize-plugin my_launcher --authorize-plugin a,b -m ...
 ```
 
 Under a checked plugin policy, Hydra imports only the selected plugins, and only
@@ -317,7 +339,9 @@ once for each request in an invocation or worker. The execution category warns a
 each call. A list turns on the checks of its category now, and `strict()` those of
 all categories.
 
-In Hydra 1.5 every category defaults to an empty list, and `LEGACY` is rejected.
+In Hydra 1.5 every category defaults to its default permissions, and `LEGACY` is
+rejected. Plugins have [official plugins](#official-plugins) as default permission. The
+other categories have none.
 The unsafe value remains available in every category.
 
 ## Execution

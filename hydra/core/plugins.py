@@ -9,7 +9,8 @@ import warnings
 from collections import defaultdict
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from importlib.metadata import EntryPoint, entry_points
+from difflib import get_close_matches
+from importlib.metadata import EntryPoint
 from timeit import default_timer as timer
 from typing import Any, Callable
 
@@ -33,6 +34,12 @@ from hydra._internal.authorization import (
     _resolved,
 )
 from hydra._internal.execution_policy import _trusted_internal_target
+from hydra._internal.installed_plugins import (
+    InstalledPlugin,
+    entry_identity,
+    installed_plugins,
+    official_plugins,
+)
 from hydra._internal.sources_registry import SourcesRegistry
 from hydra.core.singleton import Singleton
 from hydra.errors import HydraException
@@ -88,6 +95,8 @@ class Plugins(metaclass=Singleton):
         self._baseline_grants: list[type[Plugin]] = []
         # Selector (entry-point name or module:attribute) -> loaded class.
         self._selection: dict[str, type[Plugin]] = {}
+        # Selected without an explicit permission, but its import failed.
+        self._unavailable: set[str] = set()
         core_plugins = importlib.import_module("hydra._internal.core_plugins")
         self._core_plugins = self._scan_all_plugins([core_plugins])[0]
         for clazz in self._core_plugins:
@@ -117,7 +126,7 @@ class Plugins(metaclass=Singleton):
                 else [
                     s
                     for s in policy.granted("allowed_plugins")
-                    if s not in self._selection
+                    if s not in self._selection and s not in self._unavailable
                 ]
             )
             if not unselected:
@@ -134,7 +143,8 @@ class Plugins(metaclass=Singleton):
             _loads_all(policy)
             or any(clazz is c for c in self._core_plugins)
             or any(
-                clazz is self._selection[s] for s in policy.granted("allowed_plugins")
+                clazz is self._selection.get(s)
+                for s in policy.granted("allowed_plugins")
             )
             or any(clazz is c for c in policy.registered_plugins)
         )
@@ -156,25 +166,26 @@ class Plugins(metaclass=Singleton):
         granted = policy.granted("allowed_plugins")
         return sorted(
             {
-                ep.name
-                for ep in entry_points(group="hydra.plugins")
-                if ep.name not in granted and _entry_identity(ep) not in granted
+                plugin.describe()
+                for plugin in installed_plugins()
+                if plugin.name not in granted and plugin.identity not in granted
             }
         )
 
     def _initialize(self) -> None:
         policy = _effective_policy(tuple(self._baseline_grants))
         load_all = _loads_all(policy)
-        installed = entry_points(group="hydra.plugins")
+        installed = installed_plugins()
         if policy.allowed_plugins is LEGACY:
-            requests = [ep.name for ep in installed]
-            if not requests and _scan_enabled(policy) and _has_plugin_namespace():
+            official = official_plugins()
+            requests = [p.describe() for p in installed if p.identity not in official]
+            if not installed and _scan_enabled(policy) and _has_plugin_namespace():
                 requests = ["hydra_plugins"]
             if requests:
                 _report("allowed_plugins", sorted(requests), policy)
         # Resolve every selector from metadata before importing any candidate.
         selected = (
-            [(ep.name, ep) for ep in installed]
+            [(plugin.name, plugin.entry_point) for plugin in installed]
             if load_all
             else _resolve_selectors(policy.granted("allowed_plugins"), installed)
         )
@@ -201,6 +212,11 @@ class Plugins(metaclass=Singleton):
         )
         entry_point_plugins: set[int] = set()
         selection: dict[str, type[Plugin]] = {}
+        self._unavailable = set()
+        # A broken plugin stops Hydra only when the policy names it.
+        named: Any = () if load_all else policy.allowed_plugins
+        named = {*named, *(p.identity for p in installed if p.name in named)}
+        optional = set(official_plugins()) - named
         # Names with several metadata identities cannot be selected by name later.
         ambiguous = {
             name
@@ -215,9 +231,10 @@ class Plugins(metaclass=Singleton):
                 )
             except Exception as e:
                 message = f"Error loading Hydra plugin entry point '{selector}': {e}"
-                if not load_all:
+                if not load_all and selector not in optional:
                     raise HydraException(message) from e
                 warnings.warn(message, UserWarning)
+                self._unavailable.add(_entry_identity(entry_point))
                 continue
             finally:
                 load_time = timer() - load_start
@@ -232,13 +249,17 @@ class Plugins(metaclass=Singleton):
                     f"Hydra plugin entry point '{selector}' is not a "
                     "concrete plugin class"
                 )
-                if not load_all:
+                if not load_all and selector not in optional:
                     raise HydraException(message)
                 warnings.warn(message, UserWarning)
+                self._unavailable.add(_entry_identity(entry_point))
                 continue
-            selection[selector] = clazz
-            if load_all:
-                selection.setdefault(_entry_identity(entry_point), clazz)
+            identity = entry_identity(entry_point)
+            if load_all and identity:
+                selection[identity] = clazz
+            # A name with a colon can look like the class of another plugin.
+            if not load_all or ":" not in selector:
+                selection[selector] = clazz
             scanned_plugins.append(clazz)
             entry_point_plugins.add(id(clazz))
 
@@ -259,7 +280,9 @@ class Plugins(metaclass=Singleton):
             )
 
         if hydra_plugins is not None:
-            _warn_unenumerable_editable_namespace(hydra_plugins.__path__, installed)
+            _warn_unenumerable_editable_namespace(
+                hydra_plugins.__path__, [plugin.entry_point for plugin in installed]
+            )
         for clazz in scanned_plugins:
             defining = _defining_selector(clazz)
             if defining is not None:
@@ -307,8 +330,9 @@ class Plugins(metaclass=Singleton):
         selection = None
         if plugins is not None and not _loads_all(policy):
             granted = policy.granted("allowed_plugins")
-            if all(s in plugins._selection for s in granted):
-                selection = tuple((s, plugins._selection[s]) for s in granted)
+            found = plugins._selection
+            if all(s in found or s in plugins._unavailable for s in granted):
+                selection = tuple((s, found[s]) for s in granted if s in found)
         return _AuthorizationBootstrap(_resolved(policy), selection)
 
     def _adopt(self, bootstrap: Any) -> None:
@@ -321,6 +345,8 @@ class Plugins(metaclass=Singleton):
         if bootstrap.selection is None:
             return  # Discovered lazily under the installed policy.
         self._selection = dict(bootstrap.selection)
+        granted = policy.granted("allowed_plugins")
+        self._unavailable = set(granted).difference(self._selection)
         self._rebuild(self._core_plugins + list(self._selection.values()))
         self.stats = ScanStats()
         self._discovery_policy = policy
@@ -364,7 +390,9 @@ class Plugins(metaclass=Singleton):
         if issubclass(clazz, ConfigSource):
             SourcesRegistry.instance().register(clazz)
 
-    def _instantiate(self, config: DictConfig) -> Plugin:
+    def _instantiate(
+        self, config: DictConfig, plugin_type: type[Plugin] = Plugin
+    ) -> Plugin:
         from hydra._internal import utils as internal_utils
 
         self._ensure_discovered()
@@ -381,6 +409,8 @@ class Plugins(metaclass=Singleton):
                 f"Could not instantiate plugin {classname} : {str(e)}\n\n\tIS THE PLUGIN INSTALLED?\n\n"
             )
         self._require_permitted(clazz, f"Instantiating '{classname}'")
+        if not issubclass(clazz, plugin_type):
+            raise HydraException(f"'{classname}' is not a {plugin_type.__name__}")
 
         with _trusted_internal_target(classname):
             plugin = instantiate(
@@ -402,7 +432,7 @@ class Plugins(metaclass=Singleton):
         Plugins.check_usage(self)
         if config.hydra.sweeper is None:
             raise RuntimeError("Hydra sweeper is not configured")
-        sweeper = self._instantiate(config.hydra.sweeper)
+        sweeper = self._instantiate(config.hydra.sweeper, Sweeper)
         assert isinstance(sweeper, Sweeper)
         sweeper.setup(
             hydra_context=hydra_context, task_function=task_function, config=config
@@ -419,7 +449,7 @@ class Plugins(metaclass=Singleton):
         if config.hydra.launcher is None:
             raise RuntimeError("Hydra launcher is not configured")
 
-        launcher = self._instantiate(config.hydra.launcher)
+        launcher = self._instantiate(config.hydra.launcher, Launcher)
         assert isinstance(launcher, Launcher)
         policy = self._current_policy()
         if _checks_anything(policy):
@@ -585,25 +615,38 @@ def _defining_selector(clazz: type) -> str | None:
 
 
 def _entry_identity(entry_point: Any) -> str:
-    module = getattr(entry_point, "module", None)
-    return f"{module}:{entry_point.attr}" if module else entry_point.name
+    return entry_identity(entry_point) or entry_point.name
 
 
-def _group_by_name(installed: Any) -> dict[str, dict[str, Any]]:
+def _group_by_name(
+    installed: list[InstalledPlugin],
+) -> dict[str, dict[str, Any]]:
     """Group entry points by name and module:attribute identity, without loading."""
     by_name: dict[str, dict[str, Any]] = {}
-    for entry_point in installed:
-        identity = _entry_identity(entry_point)
-        by_name.setdefault(entry_point.name, {}).setdefault(identity, entry_point)
+    for plugin in installed:
+        by_name.setdefault(plugin.name, {}).setdefault(
+            plugin.identity or plugin.name, plugin.entry_point
+        )
     return by_name
 
 
-def _resolve_selectors(selectors: Any, installed: Any) -> list[tuple[str, EntryPoint]]:
+def _resolve_selectors(
+    selectors: Any, installed: list[InstalledPlugin]
+) -> list[tuple[str, EntryPoint]]:
     """Map selectors to entry points from metadata alone, without loading any."""
     by_name = _group_by_name(installed)
+    identities = {plugin.identity for plugin in installed}
     resolved: list[tuple[str, EntryPoint]] = []
     for selector in selectors:
         if ":" in selector:
+            # A package chooses the names of its entry points, also this text.
+            if selector in by_name and selector not in identities:
+                found = ", ".join(sorted(by_name[selector]))
+                raise HydraException(
+                    f"Ambiguous Hydra plugin '{selector}': it is a class, and the name "
+                    f"of the entry point for {found}. Select the class of the plugin. "
+                    f"See {_GRANT_FIELDS['allowed_plugins'].page}"
+                )
             module, _, attr = selector.partition(":")
             parts = module.split(".") + attr.split(".")
             if not all(part.isidentifier() for part in parts):
@@ -615,13 +658,16 @@ def _resolve_selectors(selectors: Any, installed: Any) -> list[tuple[str, EntryP
             continue
         candidates = by_name.get(selector, {})
         if len(candidates) != 1:
-            problem = "Ambiguous" if candidates else "Unknown"
-            found = f" ({', '.join(sorted(candidates))})" if candidates else ""
-            raise HydraException(
-                f"{problem} Hydra plugin entry point '{selector}'{found}. Select an "
-                "installed entry-point name or module:attribute. "
-                f"See {_GRANT_FIELDS['allowed_plugins'].page}"
-            )
+            if candidates:
+                problem = f"Ambiguous Hydra plugin '{selector}'"
+                hint = f"It can be: {', '.join(sorted(candidates))}"
+            else:
+                problem = f"Unknown Hydra plugin '{selector}'"
+                close = get_close_matches(selector, by_name, n=1)
+                hint = f"Did you mean '{close[0]}'? " if close else ""
+                hint += f"Installed plugins: {', '.join(sorted(by_name)) or 'none'}"
+            page = _GRANT_FIELDS["allowed_plugins"].page
+            raise HydraException(f"{problem}. {hint}. See {page}")
         resolved.append((selector, *candidates.values()))
     return resolved
 

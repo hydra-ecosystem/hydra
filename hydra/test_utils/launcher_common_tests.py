@@ -23,6 +23,7 @@ from hydra._internal.authorization import (
     LEGACY,
     AuthorizationPolicy,
     _effective_policy,
+    replace,
 )
 from hydra.core.config_store import ConfigStore
 from hydra.core.plugins import Plugins
@@ -380,7 +381,7 @@ class LauncherTestSuite:
         )
         policy = (
             AuthorizationPolicy(
-                allowed_plugins=selectors, legacy_plugin_discovery=False
+                allowed_plugins=replace(selectors), legacy_plugin_discovery=False
             )
             if checked
             else AuthorizationPolicy(legacy_plugin_discovery=False)

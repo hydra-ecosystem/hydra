@@ -70,9 +70,11 @@ alongside this guide.
 Hydra 1.4 adds [authorization](/docs/advanced/authorization) for config sources
 and plugins, alongside the execution whitelist. Each category defaults to
 `LEGACY` in 1.4. Hydra emits an `AuthorizationLegacyWarning` when it loads a
-config source or plugin that a checked policy would refuse. Hydra 1.5 will default every category
-to empty grants.
+config source or plugin that a checked policy would refuse. Hydra 1.5 will refuse what
+has no permission.
 
+- [Official plugins](/docs/advanced/authorization#official-plugins) need no permission
+  from the listed version on. Upgrade them together with Hydra.
 - Under a checked policy, a `hydra.searchpath` entry from a config file or an override
   needs a grant in `allowed_search_path_entries`. An application can
   [trust its command line](/docs/advanced/authorization#command-line) instead.

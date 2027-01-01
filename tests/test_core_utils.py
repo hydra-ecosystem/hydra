@@ -1084,9 +1084,9 @@ def test_worker_context_installs_policy_and_restores_worker(
 def test_worker_restore_reuses_parent_selection(
     hydra_restore_singletons: Any, monkeypatch: Any
 ) -> None:
+    from hydra._internal import installed_plugins
     from hydra._internal.authorization import authorization_worker_context
     from hydra._internal.core_plugins.basic_launcher import BasicLauncher
-    from hydra.core import plugins as plugins_module
     from hydra.core.plugins import Plugins
     from hydra.core.singleton import Singleton
     from hydra.plugins.launcher import Launcher
@@ -1096,10 +1096,10 @@ def test_worker_restore_reuses_parent_selection(
     def no_worker_discovery(**kwargs: Any) -> Any:
         raise AssertionError("worker restore must not rediscover plugins")
 
-    monkeypatch.setattr(plugins_module, "entry_points", no_worker_discovery)
+    monkeypatch.setattr(installed_plugins, "entry_points", no_worker_discovery)
     with authorization_worker_context(state["authorization_bootstrap"]):
         Singleton.set_state(state)
-        assert Plugins.instance().discover(Launcher) == [BasicLauncher]
+        assert BasicLauncher in Plugins.instance().discover(Launcher)
 
 
 def test_set_state_refuses_restricted_snapshot_without_worker_context(
