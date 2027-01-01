@@ -26,6 +26,18 @@ from typing import (
 )
 
 from hydra._internal._locate import _locate
+from hydra._internal.authorization import (
+    _AUTHORIZATION_FRAMES,
+    _CONFIG_LOAD_GUARD,
+    LEGACY,
+    UNSAFE_DISABLE_AUTHORIZATION_CHECKS,
+    _Activation,
+    _check_legacy_supported,
+    _Delta,
+    _effective_policy,
+    _Replace,
+    _UnsafeDisableAuthorizationChecks,
+)
 from hydra.errors import InstantiationException
 
 # Threat model: declarative instantiation and logging configuration may be
@@ -438,23 +450,16 @@ _PROTECTED_FUNCTION_ATTRIBUTES = frozenset(
 )
 
 
-class _UnsafeDisableExecutionChecks:
-    def __repr__(self) -> str:
-        return "UNSAFE_DISABLE_EXECUTION_CHECKS"
-
-    def __reduce__(self) -> Any:
-        return (_get_unsafe_disable_execution_checks, ())
+# The execution unsafe value is the shared authorization unsafe value.
+_UnsafeDisableExecutionChecks = _UnsafeDisableAuthorizationChecks
 
 
 def _get_unsafe_disable_execution_checks() -> "_UnsafeDisableExecutionChecks":
     return UNSAFE_DISABLE_EXECUTION_CHECKS
 
 
-UNSAFE_DISABLE_EXECUTION_CHECKS = _UnsafeDisableExecutionChecks()
+UNSAFE_DISABLE_EXECUTION_CHECKS = UNSAFE_DISABLE_AUTHORIZATION_CHECKS
 NormalizedExecutionWhitelist = tuple[str, ...] | _UnsafeDisableExecutionChecks | None
-_EXECUTION_WHITELIST_CONTEXT: ContextVar[NormalizedExecutionWhitelist] = ContextVar(
-    "hydra_execution_whitelist", default=None
-)
 
 
 class _ExecutionPolicySnapshot(NamedTuple):
@@ -534,7 +539,8 @@ def _capture_execution_policy() -> _ExecutionPolicySnapshot:
         LEGACY_COMPATIBLE_NON_WHITELISTABLE_TARGETS,
         DISCOVERY_TARGETS,
         _PROTECTED_FUNCTION_ATTRIBUTES,
-        _EXECUTION_WHITELIST_CONTEXT,
+        _AUTHORIZATION_FRAMES,
+        _CONFIG_LOAD_GUARD,
         _EXECUTION_POLICY_CONTEXT,
         _TRUSTED_INTERNAL_TARGET_CONTEXT,
     )
@@ -1222,15 +1228,21 @@ def _combine_execution_whitelists(
     )
 
 
-class _ExecutionWhitelistPolicy:
+class _ExecutionWhitelistPolicy(_Activation):
+    """The execution_whitelist() adapter: an execution-only authorization delta."""
+
     def __init__(
         self, whitelist: NormalizedExecutionWhitelist, reset: bool = False
     ) -> None:
         self.whitelist = whitelist
         self.reset = reset
-        self._tokens: ContextVar[tuple[Any, ...]] = ContextVar(
-            "hydra_execution_whitelist_tokens", default=()
-        )
+        value: Any = whitelist
+        if reset and whitelist is None:
+            _check_legacy_supported("execution_whitelist")
+            value = LEGACY
+        elif reset and whitelist is not UNSAFE_DISABLE_EXECUTION_CHECKS:
+            value = _Replace(cast(tuple[str, ...], whitelist))
+        super().__init__(_Delta(execution_whitelist=value))
 
     def resolve(
         self, inherited: NormalizedExecutionWhitelist
@@ -1240,16 +1252,8 @@ class _ExecutionWhitelistPolicy:
         return _combine_execution_whitelists(inherited, self.whitelist)
 
     def __enter__(self) -> "_ExecutionWhitelistPolicy":
-        token = _EXECUTION_WHITELIST_CONTEXT.set(
-            self.resolve(_EXECUTION_WHITELIST_CONTEXT.get())
-        )
-        self._tokens.set((*self._tokens.get(), token))
+        super().__enter__()
         return self
-
-    def __exit__(self, *args: Any) -> None:
-        tokens = self._tokens.get()
-        _EXECUTION_WHITELIST_CONTEXT.reset(tokens[-1])
-        self._tokens.set(tokens[:-1])
 
 
 ExecutionWhitelist = (
@@ -1287,7 +1291,7 @@ def execution_whitelist(
 def _resolve_execution_whitelist(
     execution_whitelist: ExecutionWhitelist,
 ) -> NormalizedExecutionWhitelist:
-    inherited = _EXECUTION_WHITELIST_CONTEXT.get()
+    inherited = _get_active_execution_whitelist()
     if isinstance(execution_whitelist, _ExecutionWhitelistPolicy):
         return execution_whitelist.resolve(inherited)
     return _combine_execution_whitelists(
@@ -1297,7 +1301,8 @@ def _resolve_execution_whitelist(
 
 def _get_active_execution_whitelist() -> NormalizedExecutionWhitelist:
     """Return the normalized execution whitelist active in this context."""
-    return _EXECUTION_WHITELIST_CONTEXT.get()
+    active = _effective_policy().execution_whitelist
+    return None if active is LEGACY else active
 
 
 def _matches_target_patterns(target: str, patterns: Iterable[str]) -> bool:
